@@ -491,6 +491,7 @@ findings = [
   "Stage-0 bare-metal probe verified dual-ring DBGC persistent RAM logging at 0xA0040000 (console-ramoops-0, 512 KiB) and 0xA00C0000 (pmsg-ramoops-0, 256 KiB) survives PSCI warm reset and EDK2-XRING slot-b-to-slot-a auto-fallback with byte-identical 2,121 B telemetry.",
   "Stage-3 added pre-MMU start.s PA ramoops checkpoints and post-MMU pe_serial.c ml_io_map_wcomb dual-ring console (violin_ramoops=1) plus PSCI reset/off hooks, capturing byte-identical 34,279 B live arm64e XNU boot logs (SHA-256 68f9e2b9...) without touching physical dwuart3@0xEC118000.",
   "Stage-4 removed the pre-serial_init PSCI guard in violin_psci_reset_or_off() and added a non-blocking cntpct_el0 timer probe before IOSleep(200) in bsd_init(), capturing byte-identical 39,258 B live prelinked MH_FILESET + ArmCpu + APFS + bsd_init() ramoops logs (SHA-256 66dad7bc...) with clean automatic fallback to untouched slot a.",
+  "The 2026-11-30 Stage-9D 30-minute run logged [XNU_STAGE5_WATCHDOG] armed for 1800s followed 15 seconds later by TIMEOUT after 15s. The final Stage-8E bsd_init hook showed that sec > 600U was replaced with sec = 15U although the arm message printed the original boot argument. The hook now preserves the requested duration and its host regression rejects both the clamp and the 15-second assignment.",
 ]
 completion = [
   "Every claimed milestone records exact commands, commits, logs, and host vs EL1/hardware boundaries.",
@@ -501,4 +502,6 @@ limits = [
 next_action = [
   "Retain dual-ring ramoops telemetry and PSCI auto-reset safeguards during Stage-4 prelinked kext closure and ArmCpu GIC-700 bring-up.",
 ]
-evidence = []
+evidence = [
+  { kind = "host", reference = "diagnostics/stage9d/test_watchdog_duration.py", command = "python3 diagnostics/stage9d/test_watchdog_duration.py", revision = "493e6a112622f414d9d6d979bccbf58aabe44de0", result = "The regression patches a temporary bsd_init.c and requires while (elapsed < sec), IOSleep(step * 1000U), and elapsed += step while rejecting the former sec > 600U and sec = 15U clamp." },
+]
