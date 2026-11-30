@@ -270,7 +270,7 @@ evidence = [
 id = "gpu"
 status = "planned"
 components = []
-paths = ["dts/**"]
+paths = ["dts/**", "patches/panvk/**", "diagnostics/stage9d/check_sync_query.py"]
 inputs = [
   "Live GPU confirmed: gpu@e9f80000 (size 0x1000000, status=okay, compat arm,mali-midgard, SPIs 438/439/440, ro.hardware.egl/vulkan = mali).",
   "Closed-source Mali CSF firmware (mali_csffw.bin) on device vendor partition.",
@@ -283,6 +283,7 @@ procedure = [
 ]
 findings = [
   "Live device properties and IOMEM (e9f80000-eaf7ffff) confirm Mali Immortalis-G925.",
+  "Stage-9D host regression passed 12 cases after retiring synchronized PanVK fence payloads. The completed query-plus-wait sequence dropped from two full cache operations to one, and the pending tail retained its hardware wait. Interactive frame-rate improvement remains unverified.",
 ]
 completion = [
   "Deferred past initial XNU kernel and display bring-up unless an O1 Mali driver and Metal bridge are built.",
@@ -437,6 +438,7 @@ findings = [
   "Live vendor_boot_a matches UniXNU vendor_boot.py v4 (page_size=4096, header_size=2128, AVBf footer) within a 100,663,296 B partition; boot_a has ramdisk_size=0.",
   "Stage-4 proved native Linux Full-LTO RELEASE reference building (clang-21 + ld64.lld-21 + ld64-956.6) plus auditable enrich-fileset-map.py feeding emit_prelink.py --fileset-map (15,712/21,792 matched, unresolved=1, stubbed=76, 0 runtime unmapped calls), com.apple.kernel cpusubtype 0xc0000002 alignment, FIPS HMAC sealing (UNIXNU_XNU_ARCH=arm64e), and VNPDISK2 LZ4 single-partition boot_b packaging (35.95 MiB <= 96 MiB) with 0 upstream UniXNU modifications.",
   "Stage-7D Wave 2A upgraded enrich-fileset-map.py with generalizable Pass V (matched-__ZTV PAC vtable slot/diversity), Pass C2 (pre-new C2/D2 pairs), and Pass F (two-tier local TU window + ARM64 machine-word signature): both the 18-kext storage/security closure and the 28-kext (+IOSurface/+IOMobileGraphicsFamily) display closure dropped from 81 to 7 total stubs with 0 extra stub entries beyond upstream prelink-regression.json (apfs=0, AMFI=0, sandbox=0, IOStorageFamily=0, AppleImage4=0, ApplePMGR=0, IOSurface=0, IOMobileGraphicsFamily=0, IOAVFamily=0, AppleM2ScalerCSCDriver=0); the 18-kext Wave 2A sealed kernel passed QEMU -smp 10 -m 6G gate (QEMU_RC=0, online=10/10, EL0_INIT + EL0_GOP PASS).",
+  "The Stage-9D PanVK patch applied to the preceding instrumented backend reproduces the exact candidate source tested on the tablet. The published patch requires the separately maintained Stage-9D backend.",
 ]
 completion = [
   "Full kernel, prelink, payload.img, and boot.img/vendor_boot.img build cleanly from scripts/package.sh with verified hashes.",
@@ -453,7 +455,7 @@ evidence = []
 id = "diagnostics"
 status = "planned"
 components = []
-paths = ["porting.toml", "README.md", "AGENTS.md"]
+paths = ["porting.toml", "README.md", "AGENTS.md", "diagnostics/stage9d/settings/**"]
 inputs = [
   "UniXNU UniXNUPkg QEMU smoke harness verified on host (outputs/qemu-smoke-20261124 in parent workspace).",
   "Live 2026-11-24 violin hardware baseline (10-core PAC/CNTFRQ probe, running-fdt.dtb, /proc/iomem, raw GPT, boot/vendor_boot v4 headers).",
@@ -468,6 +470,7 @@ procedure = [
 ]
 findings = [
   "Live baseline confirms 490,412 B FDT, 38.4 MHz CNTFRQ_EL0, 10/10 QARMA3 PAuth/FPAC, raw GPT userdata, and v4 boot/vendor_boot layout.",
+  "The Stage-9D Settings sampler emits main-thread state and user frames to the console and persistent Firehose. Both 10-CPU QEMU TCG modes captured launchd user frames and a stable wait. Preferences sampling during a tablet interaction is pending.",
   "Stage-0 bare-metal probe verified dual-ring DBGC persistent RAM logging at 0xA0040000 (console-ramoops-0, 512 KiB) and 0xA00C0000 (pmsg-ramoops-0, 256 KiB) survives PSCI warm reset and EDK2-XRING slot-b-to-slot-a auto-fallback with byte-identical 2,121 B telemetry.",
   "Stage-3 added pre-MMU start.s PA ramoops checkpoints and post-MMU pe_serial.c ml_io_map_wcomb dual-ring console (violin_ramoops=1) plus PSCI reset/off hooks, capturing byte-identical 34,279 B live arm64e XNU boot logs (SHA-256 68f9e2b9...) without touching physical dwuart3@0xEC118000.",
   "Stage-4 removed the pre-serial_init PSCI guard in violin_psci_reset_or_off() and added a non-blocking cntpct_el0 timer probe before IOSleep(200) in bsd_init(), capturing byte-identical 39,258 B live prelinked MH_FILESET + ArmCpu + APFS + bsd_init() ramoops logs (SHA-256 66dad7bc...) with clean automatic fallback to untouched slot a.",
