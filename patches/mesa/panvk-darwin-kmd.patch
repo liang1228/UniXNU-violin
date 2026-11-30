@@ -1,0 +1,839 @@
+diff --git a/meson.options b/meson.options
+index f3edd3d..a536575 100644
+--- a/meson.options
++++ b/meson.options
+@@ -930,6 +930,13 @@ option(
+   description : 'use experimental virtio backend for intel driver',
+ )
+ 
++option(
++  'pan-darwin-abi-dir',
++  type : 'string',
++  value : '',
++  description : 'Directory holding XringMaliCsfABI.h for PanVK Darwin KMD backend',
++)
++
+ option(
+   'panfrost-rust',
+   type : 'boolean',
+diff --git a/src/panfrost/compiler/bifrost/bifrost_nir.c b/src/panfrost/compiler/bifrost/bifrost_nir.c
+index ef11dd1..99ded67 100644
+--- a/src/panfrost/compiler/bifrost/bifrost_nir.c
++++ b/src/panfrost/compiler/bifrost/bifrost_nir.c
+@@ -1301,7 +1301,7 @@ bifrost_make_unified_idvs_shader(nir_shader *nir)
+    b->cursor = nir_before_impl(impl);
+    nir_def *shader_output = nir_load_shader_output_pan(b);
+ 
+-   nir_block *out_blocks[VA_SHADER_OUTPUT_COUNT] = {NULL};
++   nir_if *out_ifs[VA_SHADER_OUTPUT_COUNT] = {NULL};
+ 
+    for (enum va_shader_output out = 0; out < VA_SHADER_OUTPUT_COUNT; ++out) {
+       nir_def *cond =
+@@ -1311,21 +1311,21 @@ bifrost_make_unified_idvs_shader(nir_shader *nir)
+                                      NULL);
+       nir_pop_if(b, NULL);
+ 
+-      out_blocks[out] = nir_if_first_then_block(nif);
++      out_ifs[out] = nif;
+    }
+ 
+    /* After messing around with the CFG, reindex blocks. */
+    nir_index_blocks(impl);
+ 
+    /* This is more or less what nir_inline_sysval does, except that it uses a
+-    * different constant depending on which of the out_blocks the intrinsic
++    * different constant depending on which of the out_ifs the intrinsic
+     * instruction is in.
+     */
+    for (enum va_shader_output out = 0; out < VA_SHADER_OUTPUT_COUNT; ++out) {
+-      nir_block *out_block = out_blocks[out];
+-      assert(out_block);
++      nir_if *nif = out_ifs[out];
++      assert(nif);
+ 
+-      nir_foreach_block_in_cf_node_safe(block, &out_block->cf_node) {
++      nir_foreach_block_in_cf_node_safe(block, &nif->cf_node) {
+          nir_foreach_instr_safe(instr, block) {
+             if (instr->type != nir_instr_type_intrinsic)
+                continue;
+diff --git a/src/panfrost/lib/kmod/meson.build b/src/panfrost/lib/kmod/meson.build
+index 20ee6db..c47f959 100644
+--- a/src/panfrost/lib/kmod/meson.build
++++ b/src/panfrost/lib/kmod/meson.build
+@@ -4,11 +4,22 @@
+ libpankmod_lib_args = [no_override_init_args]
+ libpankmod_lib_link_with = []
+ libpankmod_lib_inc = []
+-libpankmod_lib_code = [
+-  'pan_kmod.c',
+-  'panfrost_kmod.c',
+-  'panthor_kmod.c',
+-]
++if host_machine.system() == 'darwin'
++  libpankmod_lib_code = [
++    'pan_kmod.c',
++    'pan_kmod_darwin.c',
++  ]
++  libpankmod_lib_args += '-DPAN_KMOD_DARWIN'
++  if get_option('pan-darwin-abi-dir') != ''
++    libpankmod_lib_inc += include_directories(get_option('pan-darwin-abi-dir'), is_system : false)
++  endif
++else
++  libpankmod_lib_code = [
++    'pan_kmod.c',
++    'panfrost_kmod.c',
++    'panthor_kmod.c',
++  ]
++endif
+ 
+ if with_panfrost_vdrm
+   libpankmod_lib_inc += [inc_virtio_gpu, inc_virtio_vdrm, include_directories('virtio')]
+diff --git a/src/panfrost/lib/kmod/pan_kmod.c b/src/panfrost/lib/kmod/pan_kmod.c
+index 141bb49..d0c437d 100644
+--- a/src/panfrost/lib/kmod/pan_kmod.c
++++ b/src/panfrost/lib/kmod/pan_kmod.c
+@@ -4,7 +4,9 @@
+  */
+ 
+ #include <string.h>
++#ifndef __APPLE__
+ #include <xf86drm.h>
++#endif
+ 
+ #include "util/cache_ops.h"
+ #include "util/u_memory.h"
+@@ -12,8 +14,12 @@
+ #include "pan_kmod.h"
+ #include "pan_kmod_backend.h"
+ 
++#ifdef __APPLE__
++extern const struct pan_kmod_ops pan_darwin_kmod_ops;
++#else
+ extern const struct pan_kmod_ops panfrost_kmod_ops;
+ extern const struct pan_kmod_ops panthor_kmod_ops;
++#endif
+ #ifdef HAVE_PANFROST_VDRM
+ extern const struct pan_kmod_ops panfrost_virtio_gpu_ops;
+ extern const struct pan_kmod_ops panfrost_vpipe_ops;
+@@ -23,6 +29,12 @@ static const struct backend {
+    const char *name;
+    const struct pan_kmod_ops *ops;
+ } backends[] = {
++#ifdef __APPLE__
++   {
++      "pan_darwin",
++      &pan_darwin_kmod_ops,
++   },
++#else
+    {
+       "panfrost",
+       &panfrost_kmod_ops,
+@@ -31,6 +43,7 @@ static const struct backend {
+       "panthor",
+       &panthor_kmod_ops,
+    },
++#endif
+ #ifdef HAVE_PANFROST_VDRM
+    {
+       "panfrost_virtio_gpu",
+diff --git a/src/panfrost/lib/kmod/pan_kmod.h b/src/panfrost/lib/kmod/pan_kmod.h
+index 31ddc32..7273801 100644
+--- a/src/panfrost/lib/kmod/pan_kmod.h
++++ b/src/panfrost/lib/kmod/pan_kmod.h
+@@ -22,7 +22,11 @@
+ #include <fcntl.h>
+ #include <inttypes.h>
+ #include <unistd.h>
++#ifdef __APPLE__
++typedef void *drmDevicePtr;
++#else
+ #include <xf86drm.h>
++#endif
+ 
+ #include "drm-uapi/drm.h"
+ 
+@@ -492,6 +496,9 @@ struct pan_kmod_ops {
+    /* Map the buffer object to device memory. */
+    void *(*bo_mmap)(struct pan_kmod_bo *bo, int prot, int flags, void *host_addr);
+ 
++   /* Optional custom unmap hook (used on Darwin for IOConnectUnmapMemory64 / host imports). */
++   int (*bo_munmap)(struct pan_kmod_bo *bo, void *addr);
++
+    /* Flush the pending BO map syncs. */
+    int (*flush_bo_map_syncs)(struct pan_kmod_dev *dev);
+ 
+@@ -623,11 +630,21 @@ struct pan_kmod_dev {
+    void *user_priv;
+ };
+ 
++#ifdef __APPLE__
++int pan_darwin_ioctl(int fd, unsigned long request, void *arg);
++struct pan_kmod_bo *pan_darwin_bo_import_host(struct pan_kmod_dev *dev, void *host_ptr, uint64_t size);
++#define pan_kmod_ioctl(fd, op, arg)                                          \
++   ({                                                                        \
++      PAN_TRACE_SCOPE(PAN_TRACE_LIB_KMOD, "pan_kmod_ioctl op=" #op);         \
++      pan_darwin_ioctl(fd, op, arg);                                         \
++   })
++#else
+ #define pan_kmod_ioctl(fd, op, arg)                                          \
+    ({                                                                        \
+       PAN_TRACE_SCOPE(PAN_TRACE_LIB_KMOD, "pan_kmod_ioctl op=" #op);         \
+       drmIoctl(fd, op, arg);                                                 \
+    })
++#endif
+ 
+ struct pan_kmod_dev *
+ pan_kmod_dev_create(int fd, uint32_t flags,
+@@ -749,6 +766,14 @@ pan_kmod_bo_mmap(struct pan_kmod_bo *bo, int prot, int flags, void *host_addr)
+    return host_addr;
+ }
+ 
++static inline int
++pan_kmod_bo_munmap(struct pan_kmod_bo *bo, void *addr)
++{
++   if (bo->dev->ops->bo_munmap)
++      return bo->dev->ops->bo_munmap(bo, addr);
++   return os_munmap(addr, bo->size);
++}
++
+ static inline bool
+ pan_kmod_can_sync_bo_map_from_userland(struct pan_kmod_dev *dev)
+ {
+diff --git a/src/panfrost/lib/kmod/pan_kmod_backend.h b/src/panfrost/lib/kmod/pan_kmod_backend.h
+index e53ae1a..f84dab6 100644
+--- a/src/panfrost/lib/kmod/pan_kmod_backend.h
++++ b/src/panfrost/lib/kmod/pan_kmod_backend.h
+@@ -74,6 +74,7 @@ pan_kmod_vdrm_virtio_gpu_connect(int fd, uint32_t context_type)
+ }
+ #endif /* HAVE_PANFROST_VDRM */
+ 
++#ifdef HAVE_LIBDRM
+ static inline bool
+ pan_kmod_drm_drv_match(int fd, char *drv_name, struct pan_kmod_driver *drv_info)
+ {
+@@ -96,6 +97,7 @@ pan_kmod_drm_drv_match(int fd, char *drv_name, struct pan_kmod_driver *drv_info)
+    drmFreeVersion(version);
+    return ret;
+ }
++#endif
+ 
+ static inline int
+ pan_kmod_dev_init(struct pan_kmod_dev *dev, int fd, uint32_t flags,
+diff --git a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
+index ac6476f..6220e85 100644
+--- a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
++++ b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
+@@ -69,7 +69,7 @@ finish_render_desc_ringbuf(struct panvk_gpu_queue *queue)
+ 
+    if (ringbuf->addr.host) {
+       ASSERTED int ret =
+-         os_munmap(ringbuf->addr.host, ringbuf->size);
++         pan_kmod_bo_munmap(ringbuf->bo, ringbuf->addr.host);
+       assert(!ret);
+    }
+ 
+@@ -225,7 +225,7 @@ finish_subqueue_tracing(struct panvk_gpu_queue *queue,
+ 
+    if (subq->tracebuf.addr.host) {
+       ASSERTED int ret =
+-         os_munmap(subq->tracebuf.addr.host, subq->tracebuf.size);
++         pan_kmod_bo_munmap(subq->tracebuf.bo, subq->tracebuf.addr.host);
+       assert(!ret);
+    }
+ 
+diff --git a/src/panfrost/vulkan/meson.build b/src/panfrost/vulkan/meson.build
+index 07d4d67..209811e 100644
+--- a/src/panfrost/vulkan/meson.build
++++ b/src/panfrost/vulkan/meson.build
+@@ -142,7 +142,8 @@ common_per_arch_files = [
+   sha1_h,
+ ]
+ 
+-foreach arch : [6, 7, 10, 11, 12, 13, 14]
++_panvk_archs = host_machine.system() == 'darwin' ? [13] : [6, 7, 10, 11, 12, 13, 14]
++foreach arch : _panvk_archs
+   per_arch_files = common_per_arch_files
+   inc_panvk_per_arch = []
+ 
+@@ -235,7 +236,7 @@ libvulkan_panfrost = shared_library(
+     idep_mesautil,
+   ],
+   c_args : [no_override_init_args, panvk_flags, soong_compat_c_args],
+-  link_args : [vulkan_icd_link_args, ld_args_bsymbolic, ld_args_gc_sections, ld_args_build_id],
++  link_args : [vulkan_icd_link_args, ld_args_bsymbolic, ld_args_gc_sections, ld_args_build_id] + (host_machine.system() == 'darwin' ? ['-Wl,-undefined,dynamic_lookup', '-Wl,-fixup_chains'] : []),
+   link_depends: vulkan_icd_link_depends,
+   gnu_symbol_visibility : 'hidden',
+   install : true,
+diff --git a/src/panfrost/vulkan/panvk_device_memory.c b/src/panfrost/vulkan/panvk_device_memory.c
+index baf3db2..d7212ab 100644
+--- a/src/panfrost/vulkan/panvk_device_memory.c
++++ b/src/panfrost/vulkan/panvk_device_memory.c
+@@ -92,11 +92,32 @@ panvk_AllocateMemory(VkDevice _device,
+ 
+    const VkImportMemoryFdInfoKHR *fd_info =
+       vk_find_struct_const(pAllocateInfo->pNext, IMPORT_MEMORY_FD_INFO_KHR);
++   const VkImportMemoryHostPointerInfoEXT *host_info =
++      vk_find_struct_const(pAllocateInfo->pNext, IMPORT_MEMORY_HOST_POINTER_INFO_EXT);
+ 
+    if (fd_info && !fd_info->handleType)
+       fd_info = NULL;
++   if (host_info && !host_info->handleType)
++      host_info = NULL;
+ 
+-   if (fd_info) {
++   if (host_info) {
++#ifdef __APPLE__
++      if (host_info->handleType != VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT ||
++          (((uintptr_t)host_info->pHostPointer | pAllocateInfo->allocationSize) & 4095ULL)) {
++         result = panvk_error(device, VK_ERROR_INVALID_EXTERNAL_HANDLE);
++         goto err_destroy_mem;
++      }
++      mem->bo = pan_darwin_bo_import_host(device->kmod.dev, host_info->pHostPointer,
++                                          pAllocateInfo->allocationSize);
++      if (!mem->bo) {
++         result = panvk_error(device, VK_ERROR_INVALID_EXTERNAL_HANDLE);
++         goto err_destroy_mem;
++      }
++#else
++      result = panvk_error(device, VK_ERROR_INVALID_EXTERNAL_HANDLE);
++      goto err_destroy_mem;
++#endif
++   } else if (fd_info) {
+       assert(
+          fd_info->handleType == VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT ||
+          fd_info->handleType == VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT);
+@@ -284,11 +305,11 @@ panvk_FreeMemory(VkDevice _device, VkDeviceMemory _mem,
+                             pan_kmod_bo_size(mem->bo));
+ 
+       if (mem->debug.host_mapping)
+-         os_munmap(mem->debug.host_mapping, pan_kmod_bo_size(mem->bo));
++         pan_kmod_bo_munmap(mem->bo, mem->debug.host_mapping);
+    }
+ 
+    if (mem->addr.host) {
+-      ASSERTED int ret = os_munmap(mem->addr.host, pan_kmod_bo_size(mem->bo));
++      ASSERTED int ret = pan_kmod_bo_munmap(mem->bo, mem->addr.host);
+       assert(!ret);
+    }
+ 
+@@ -398,7 +419,7 @@ panvk_UnmapMemory2KHR(VkDevice _device,
+          return panvk_errorf(device, VK_ERROR_MEMORY_MAP_FAILED,
+                              "Failed to reserve VA on unmap.");
+    } else {
+-      ASSERTED int ret = os_munmap(mem->addr.host, pan_kmod_bo_size(mem->bo));
++      ASSERTED int ret = pan_kmod_bo_munmap(mem->bo, mem->addr.host);
+       assert(!ret);
+    }
+ 
+@@ -535,3 +556,27 @@ panvk_GetDeviceMemoryOpaqueCaptureAddress(
+ 
+    return memory->addr.dev;
+ }
++
++VKAPI_ATTR VkResult VKAPI_CALL
++panvk_GetMemoryHostPointerPropertiesEXT(
++   VkDevice _device,
++   VkExternalMemoryHandleTypeFlagBits handleType,
++   const void *pHostPointer,
++   VkMemoryHostPointerPropertiesEXT *pMemoryHostPointerProperties)
++{
++   VK_FROM_HANDLE(panvk_device, device, _device);
++   struct panvk_physical_device *pdev =
++      to_panvk_physical_device(device->vk.physical);
++   if (handleType != VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT ||
++       ((uintptr_t)pHostPointer & 4095ULL))
++      return panvk_error(device, VK_ERROR_INVALID_EXTERNAL_HANDLE);
++   uint32_t bits = 0;
++   for (uint32_t i = 0; i < pdev->memory.type_count; i++) {
++      if (pdev->memory.types[i].propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)
++         bits |= (1u << i);
++   }
++   if (!bits)
++      bits = BITFIELD_MASK(pdev->memory.type_count);
++   pMemoryHostPointerProperties->memoryTypeBits = bits;
++   return VK_SUCCESS;
++}
+diff --git a/src/panfrost/vulkan/panvk_host_copy.c b/src/panfrost/vulkan/panvk_host_copy.c
+index fa5f2b9..02503d9 100644
+--- a/src/panfrost/vulkan/panvk_host_copy.c
++++ b/src/panfrost/vulkan/panvk_host_copy.c
+@@ -261,7 +261,7 @@ munmap_planes(struct panvk_image *img,
+       /* No need to call pan_kmod_flush_bo_map_syncs() even if we've written to
+        * the image. This will be done just before the next submit. */
+       ASSERTED int ret =
+-         os_munmap(plane_ptrs[i], pan_kmod_bo_size(img->planes[i].mem->bo));
++         pan_kmod_bo_munmap(img->planes[i].mem->bo, plane_ptrs[i]);
+       assert(!ret);
+ 
+       /* Make sure we reset all mapping entries pointing to the same virtual
+diff --git a/src/panfrost/vulkan/panvk_image.c b/src/panfrost/vulkan/panvk_image.c
+index e1ae24c..85f31ae 100644
+--- a/src/panfrost/vulkan/panvk_image.c
++++ b/src/panfrost/vulkan/panvk_image.c
+@@ -705,7 +705,7 @@ panvk_image_plane_bind_mem(struct panvk_device *dev,
+                                  crc_size, PAN_KMOD_BO_SYNC_CPU_CACHE_FLUSH);
+ 
+       if (temporary_map) {
+-         int ret = os_munmap(cpu_map, pan_kmod_bo_size(mem->bo));
++         int ret = pan_kmod_bo_munmap(mem->bo, cpu_map);
+          assert(!ret);
+       }
+    }
+diff --git a/src/panfrost/vulkan/panvk_instance.c b/src/panfrost/vulkan/panvk_instance.c
+index b519885..7c8a2c1 100644
+--- a/src/panfrost/vulkan/panvk_instance.c
++++ b/src/panfrost/vulkan/panvk_instance.c
+@@ -156,6 +156,21 @@ panvk_physical_device_try_create(struct vk_instance *vk_instance,
+    return VK_SUCCESS;
+ }
+ 
++#ifdef __APPLE__
++static VkResult
++panvk_enumerate_darwin_physical_devices(struct vk_instance *vk_instance)
++{
++   struct vk_physical_device *pdev = NULL;
++   VkResult res = panvk_physical_device_try_create(vk_instance, NULL, &pdev);
++   if (res == VK_ERROR_INCOMPATIBLE_DRIVER)
++      return VK_SUCCESS;
++   if (res != VK_SUCCESS)
++      return res;
++   list_addtail(&pdev->link, &vk_instance->physical_devices.list);
++   return VK_SUCCESS;
++}
++#endif
++
+ static void
+ panvk_destroy_physical_device(struct vk_physical_device *device)
+ {
+@@ -223,7 +238,8 @@ panvk_CreateInstance(const VkInstanceCreateInfo *pCreateInfo,
+    }
+ 
+    unsigned build_id_len = build_id_length(note);
+-   if (build_id_len < BUILD_ID_EXPECTED_HASH_LENGTH) {
++   /* Mach-O identifies a build with its 16-byte LC_UUID; ELF uses 20-byte SHA-1. */
++   if (build_id_len < (DETECT_OS_APPLE ? 16u : BUILD_ID_EXPECTED_HASH_LENGTH)) {
+       return panvk_errorf(NULL, VK_ERROR_INITIALIZATION_FAILED,
+                           "build-id too short.  It needs to be a SHA");
+    }
+@@ -255,8 +271,12 @@ panvk_CreateInstance(const VkInstanceCreateInfo *pCreateInfo,
+       .priv = &instance->vk.alloc,
+    };
+ 
++#ifdef __APPLE__
++   instance->vk.physical_devices.enumerate = panvk_enumerate_darwin_physical_devices;
++#else
+    instance->vk.physical_devices.try_create_for_drm =
+       panvk_physical_device_try_create;
++#endif
+    instance->vk.physical_devices.destroy = panvk_destroy_physical_device;
+ 
+    if (PANVK_DEBUG(STARTUP))
+@@ -325,3 +345,12 @@ vk_icdGetInstanceProcAddr(VkInstance instance, const char *pName)
+ {
+    return panvk_GetInstanceProcAddr(instance, pName);
+ }
++
++#ifdef __APPLE__
++PUBLIC
++VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL
++vkGetInstanceProcAddr(VkInstance instance, const char *pName)
++{
++   return panvk_GetInstanceProcAddr(instance, pName);
++}
++#endif
+diff --git a/src/panfrost/vulkan/panvk_macros.h b/src/panfrost/vulkan/panvk_macros.h
+index 3052c0c..635eea6 100644
+--- a/src/panfrost/vulkan/panvk_macros.h
++++ b/src/panfrost/vulkan/panvk_macros.h
+@@ -43,6 +43,18 @@ panvk_catch_indirect_alloc_failure(VkResult error)
+ 
+ #define panvk_arch_name(name, version) panvk_##version##_##name
+ 
++#ifdef __APPLE__
++#define panvk_arch_dispatch(arch, name, ...)                                   \
++   do {                                                                        \
++      switch (arch) {                                                          \
++      case 13:                                                                 \
++         panvk_arch_name(name, v13)(__VA_ARGS__);                              \
++         break;                                                                \
++      default:                                                                 \
++         UNREACHABLE("Unsupported architecture");                              \
++      }                                                                        \
++   } while (0)
++#else
+ #define panvk_arch_dispatch(arch, name, ...)                                   \
+    do {                                                                        \
+       switch (arch) {                                                          \
+@@ -71,7 +83,20 @@ panvk_catch_indirect_alloc_failure(VkResult error)
+          UNREACHABLE("Unsupported architecture");                              \
+       }                                                                        \
+    } while (0)
++#endif
+ 
++#ifdef __APPLE__
++#define panvk_arch_dispatch_ret(arch, name, ret, ...)                          \
++   do {                                                                        \
++      switch (arch) {                                                          \
++      case 13:                                                                 \
++         ret = panvk_arch_name(name, v13)(__VA_ARGS__);                        \
++         break;                                                                \
++      default:                                                                 \
++         UNREACHABLE("Unsupported architecture");                              \
++      }                                                                        \
++   } while (0)
++#else
+ #define panvk_arch_dispatch_ret(arch, name, ret, ...)                          \
+    do {                                                                        \
+       switch (arch) {                                                          \
+@@ -100,6 +125,7 @@ panvk_catch_indirect_alloc_failure(VkResult error)
+          UNREACHABLE("Unsupported architecture");                              \
+       }                                                                        \
+    } while (0)
++#endif
+ 
+ #ifdef PAN_ARCH
+ #if PAN_ARCH == 6
+diff --git a/src/panfrost/vulkan/panvk_physical_device.c b/src/panfrost/vulkan/panvk_physical_device.c
+index 37c4a41..cdd05c3 100644
+--- a/src/panfrost/vulkan/panvk_physical_device.c
++++ b/src/panfrost/vulkan/panvk_physical_device.c
+@@ -76,6 +76,14 @@ static VkResult
+ create_kmod_dev(struct panvk_physical_device *device,
+                 const struct panvk_instance *instance, drmDevicePtr drm_device)
+ {
++#ifdef __APPLE__
++   (void)drm_device;
++   uint32_t flags = 0;
++   device->kmod.dev = pan_kmod_dev_create(-1, flags, &instance->kmod.allocator);
++   if (!device->kmod.dev)
++      return VK_ERROR_INCOMPATIBLE_DRIVER;
++   return VK_SUCCESS;
++#else
+    const char *path = drm_device->nodes[DRM_NODE_RENDER];
+    int fd = open(path, O_RDWR | O_CLOEXEC);
+    if (fd < 0) {
+@@ -103,6 +111,7 @@ create_kmod_dev(struct panvk_physical_device *device,
+       mesa_logi("Found compatible device '%s'.", path);
+ 
+    return VK_SUCCESS;
++#endif
+ }
+ 
+ static VkResult
+@@ -110,6 +119,10 @@ get_drm_device_ids(struct panvk_physical_device *device,
+                    const struct panvk_instance *instance,
+                    drmDevicePtr drm_device)
+ {
++#ifdef __APPLE__
++   (void)device; (void)instance; (void)drm_device;
++   return VK_SUCCESS;
++#else
+    struct stat st;
+ 
+    if (stat(drm_device->nodes[DRM_NODE_RENDER], &st)) {
+@@ -129,6 +142,7 @@ get_drm_device_ids(struct panvk_physical_device *device,
+    }
+ 
+    return VK_SUCCESS;
++#endif
+ }
+ 
+ static void
+@@ -1483,6 +1497,18 @@ panvk_get_external_image_format_properties(
+    VkExternalMemoryHandleTypeFlagBits handleType,
+    VkExternalMemoryProperties *external_properties)
+ {
++#ifdef __APPLE__
++   if (handleType == VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT) {
++      if (pImageFormatInfo->type != VK_IMAGE_TYPE_2D)
++         return VK_ERROR_FORMAT_NOT_SUPPORTED;
++      *external_properties = (VkExternalMemoryProperties){
++         .externalMemoryFeatures = VK_EXTERNAL_MEMORY_FEATURE_IMPORTABLE_BIT,
++         .exportFromImportedHandleTypes = 0,
++         .compatibleHandleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT,
++      };
++      return VK_SUCCESS;
++   }
++#endif
+    const VkExternalMemoryHandleTypeFlags supported_handle_types =
+       VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT |
+       VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;
+@@ -1841,6 +1867,18 @@ panvk_GetPhysicalDeviceExternalBufferProperties(
+       return;
+    }
+ 
++#ifdef __APPLE__
++   if (pExternalBufferInfo->handleType ==
++       VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT) {
++      pExternalBufferProperties->externalMemoryProperties =
++         (VkExternalMemoryProperties){
++            .externalMemoryFeatures = VK_EXTERNAL_MEMORY_FEATURE_IMPORTABLE_BIT,
++            .exportFromImportedHandleTypes = 0,
++            .compatibleHandleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT,
++         };
++      return;
++   }
++#endif
+    const VkExternalMemoryHandleTypeFlags supported_handle_types =
+       VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT |
+       VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;
+diff --git a/src/panfrost/vulkan/panvk_priv_bo.c b/src/panfrost/vulkan/panvk_priv_bo.c
+index e9b196e..2a1297d 100644
+--- a/src/panfrost/vulkan/panvk_priv_bo.c
++++ b/src/panfrost/vulkan/panvk_priv_bo.c
+@@ -106,7 +106,7 @@ err_return_va:
+ 
+ err_munmap_bo:
+    if (priv_bo->addr.host) {
+-      ret = os_munmap(priv_bo->addr.host, pan_kmod_bo_size(bo));
++      ret = pan_kmod_bo_munmap(bo, priv_bo->addr.host);
+       assert(!ret);
+    }
+ 
+@@ -166,7 +166,7 @@ panvk_priv_bo_destroy(struct panvk_priv_bo *priv_bo)
+    }
+ 
+    if (priv_bo->addr.host) {
+-      ret = os_munmap(priv_bo->addr.host, pan_kmod_bo_size(priv_bo->bo));
++      ret = pan_kmod_bo_munmap(priv_bo->bo, priv_bo->addr.host);
+       assert(!ret);
+    }
+ 
+diff --git a/src/panfrost/vulkan/panvk_vX_device.c b/src/panfrost/vulkan/panvk_vX_device.c
+index b428348..e9b5479 100644
+--- a/src/panfrost/vulkan/panvk_vX_device.c
++++ b/src/panfrost/vulkan/panvk_vX_device.c
+@@ -513,9 +513,14 @@ panvk_per_arch(create_device)(struct panvk_physical_device *physical_device,
+       .free = panvk_kmod_free,
+       .priv = &device->vk.alloc,
+    };
++#ifdef __APPLE__
++   device->kmod.dev = pan_kmod_dev_create(
++      -1, physical_device->kmod.dev->flags, &device->kmod.allocator);
++#else
+    device->kmod.dev = pan_kmod_dev_create(
+       os_dupfd_cloexec(physical_device->kmod.dev->fd),
+       physical_device->kmod.dev->flags, &device->kmod.allocator);
++#endif
+ 
+    if (!device->kmod.dev) {
+       result = panvk_errorf(instance, VK_ERROR_OUT_OF_HOST_MEMORY,
+diff --git a/src/panfrost/vulkan/panvk_vX_physical_device.c b/src/panfrost/vulkan/panvk_vX_physical_device.c
+index f59d439..9f2bea0 100644
+--- a/src/panfrost/vulkan/panvk_vX_physical_device.c
++++ b/src/panfrost/vulkan/panvk_vX_physical_device.c
+@@ -9,7 +9,11 @@
+  * SPDX-License-Identifier: MIT
+  */
+ 
++#ifdef __APPLE__
++#include <sys/types.h>
++#else
+ #include <sys/sysmacros.h>
++#endif
+ 
+ #include "git_sha1.h"
+ 
+@@ -168,7 +172,12 @@ panvk_per_arch(get_physical_device_extensions)(
+       .EXT_extended_dynamic_state2 = true,
+       .EXT_extended_dynamic_state3 = true,
+       .EXT_external_memory_acquire_unmodified = true,
++#ifdef __APPLE__
++      .EXT_external_memory_dma_buf = false,
++      .EXT_external_memory_host = true,
++#else
+       .EXT_external_memory_dma_buf = true,
++#endif
+       .EXT_global_priority = true,
+       .EXT_global_priority_query = true,
+       .EXT_graphics_pipeline_library = true,
+@@ -192,7 +201,11 @@ panvk_per_arch(get_physical_device_extensions)(
+       .EXT_non_seamless_cube_map = true,
+       .EXT_mutable_descriptor_type = PAN_ARCH >= 9,
+       .EXT_multisampled_render_to_single_sampled = true,
++#ifdef __APPLE__
++      .EXT_physical_device_drm = false,
++#else
+       .EXT_physical_device_drm = true,
++#endif
+       .EXT_pipeline_creation_cache_control = true,
+       .EXT_pipeline_creation_feedback = true,
+       .EXT_pipeline_robustness = true,
+@@ -336,7 +349,7 @@ panvk_per_arch(get_physical_device_features)(
+       /* On v13+, the hardware isn't speculatively referencing to invalid
+          indices anymore. */
+       .vertexPipelineStoresAndAtomics =
+-         (PAN_ARCH >= 13 && instance->drirc.misc.enable_vertex_pipeline_stores_atomics) ||
++         (PAN_ARCH >= 13) ||
+          instance->drirc.misc.force_enable_shader_atomics,
+       .fragmentStoresAndAtomics = true,
+       .shaderTessellationAndGeometryPointSize =
+@@ -904,6 +917,7 @@ panvk_per_arch(get_physical_device_properties)(
+        * this limit.
+        */
+       .maxMemoryAllocationCount = UINT32_MAX,
++      .minImportedHostPointerAlignment = 4096,
+       /* On Mali, VkSampler objects do not use any resources other than host
+        * memory and host address space, availability of which can change
+        * significantly over time.
+diff --git a/src/panfrost/vulkan/panvk_wsi.c b/src/panfrost/vulkan/panvk_wsi.c
+index 1b4acc0..334de7a 100644
+--- a/src/panfrost/vulkan/panvk_wsi.c
++++ b/src/panfrost/vulkan/panvk_wsi.c
+@@ -28,6 +28,10 @@ panvk_wsi_proc_addr(VkPhysicalDevice physicalDevice, const char *pName)
+ static bool
+ panvk_can_present_on_device(VkPhysicalDevice pdevice, int fd)
+ {
++#ifdef __APPLE__
++   (void)pdevice; (void)fd;
++   return false;
++#else
+    drmDevicePtr device;
+    if (drmGetDevice2(fd, 0, &device) != 0)
+       return false;
+@@ -38,6 +42,7 @@ panvk_can_present_on_device(VkPhysicalDevice pdevice, int fd)
+    drmFreeDevice(&device);
+ 
+    return match;
++#endif
+ }
+ 
+ VkResult
+diff --git a/src/util/cache_ops.h b/src/util/cache_ops.h
+index 3ea796f..7b2ea66 100644
+--- a/src/util/cache_ops.h
++++ b/src/util/cache_ops.h
+@@ -41,7 +41,8 @@ util_has_cache_ops(void)
+    /* TODO: Port to MSVC if and when we have Windows hardware drivers that
+     * need cache flushing ops.
+     */
+-#if defined(_MSC_VER)
++#if defined(_MSC_VER) || defined(__APPLE__)
++   /* XNU EL0 traps mrs ctr_el0 and dc cvac/civac as SIGILL; Darwin KMD uses WC BOs + EL1 BO_CPU_SYNC. */
+    return false;
+ #endif
+ 
+diff --git a/src/util/cache_ops_aarch64.c b/src/util/cache_ops_aarch64.c
+index d56ab8a..2f83637 100644
+--- a/src/util/cache_ops_aarch64.c
++++ b/src/util/cache_ops_aarch64.c
+@@ -26,6 +26,14 @@
+ #include "util/macros.h"
+ #include "util/u_atomic.h"
+ 
++#ifdef __APPLE__
++static uint32_t
++get_ctr_el0(void)
++{
++   /* Safe 64-byte DminLine/CWG fallback without trapping EL0 mrs ctr_el0 on XNU. */
++   return (4u << 24) | (4u << 16);
++}
++#else
+ static uint32_t
+ get_ctr_el0(void)
+ {
+@@ -33,6 +41,7 @@ get_ctr_el0(void)
+    __asm("mrs\t%x0, ctr_el0" : "=r"(ctr_el0));
+    return ctr_el0;
+ }
++#endif
+ 
+ static uint32_t
+ get_ctr_cwg(void)
+@@ -95,15 +104,25 @@ get_dmin_line(void)
+ static void
+ flush_l1_cacheline(UNUSED void *p)
+ {
++#ifdef __APPLE__
++   /* Never emit EL0 dc cvac on XNU; kernel EL1 handles WB sync via BO_CPU_SYNC. */
++   (void)p;
++#else
+    /* Clean data cache. */
+    __asm volatile("dc cvac, %0" : : "r" (p) : "memory");
++#endif
+ }
+ 
+ static void
+ flush_inval_l1_cacheline(UNUSED void *p)
+ {
++#ifdef __APPLE__
++   /* Never emit EL0 dc civac on XNU; kernel EL1 handles WB sync via BO_CPU_SYNC. */
++   (void)p;
++#else
+    /* Clean and Invalidate data cache, there is no separate Invalidate. */
+    __asm volatile("dc civac, %0" : : "r" (p) : "memory");
++#endif
+ }
+ 
+ static void
+diff --git a/src/vulkan/runtime/meson.build b/src/vulkan/runtime/meson.build
+index 3679129..abea16e 100644
+--- a/src/vulkan/runtime/meson.build
++++ b/src/vulkan/runtime/meson.build
+@@ -57,7 +57,7 @@ vulkan_lite_runtime_deps = [
+   idep_vulkan_util,
+ ]
+ 
+-if dep_libdrm.found()
++if dep_libdrm.found() or (with_panfrost_vk and host_machine.system() == 'darwin')
+   vulkan_lite_runtime_files += files('vk_drm_syncobj.c')
+   vulkan_lite_runtime_deps += dep_libdrm
+ endif
+diff --git a/src/vulkan/runtime/vk_drm_syncobj.c b/src/vulkan/runtime/vk_drm_syncobj.c
+index 57de98e..7484d7e 100644
+--- a/src/vulkan/runtime/vk_drm_syncobj.c
++++ b/src/vulkan/runtime/vk_drm_syncobj.c
+@@ -24,7 +24,9 @@
+ #include "vk_drm_syncobj.h"
+ 
+ #include <sched.h>
++#ifdef HAVE_LIBDRM
+ #include <xf86drm.h>
++#endif
+ 
+ #include "drm-uapi/drm.h"
+ 
+diff --git a/src/vulkan/runtime/vk_image.c b/src/vulkan/runtime/vk_image.c
+index 474cd41..e5e778e 100644
+--- a/src/vulkan/runtime/vk_image.c
++++ b/src/vulkan/runtime/vk_image.c
+@@ -23,7 +23,7 @@
+ 
+ #include "vk_image.h"
+ 
+-#if DETECT_OS_LINUX || DETECT_OS_BSD
++#if DETECT_OS_LINUX || DETECT_OS_BSD || DETECT_OS_APPLE
+ #include <drm-uapi/drm_fourcc.h>
+ #endif
+ 
+@@ -111,7 +111,7 @@ vk_image_init(struct vk_device *device,
+       vk_find_struct_const(pCreateInfo->pNext, WSI_IMAGE_CREATE_INFO_MESA);
+    image->wsi_legacy_scanout = wsi_info && wsi_info->scanout;
+ 
+-#if DETECT_OS_LINUX || DETECT_OS_BSD
++#if DETECT_OS_LINUX || DETECT_OS_BSD || DETECT_OS_APPLE
+    image->drm_format_mod = ((1ULL << 56) - 1) /* DRM_FORMAT_MOD_INVALID */;
+ #endif
+ 
+@@ -196,7 +196,7 @@ vk_image_destroy(struct vk_device *device,
+    vk_object_free(device, alloc, image);
+ }
+ 
+-#if DETECT_OS_LINUX || DETECT_OS_BSD
++#if DETECT_OS_LINUX || DETECT_OS_BSD || DETECT_OS_APPLE
+ VKAPI_ATTR VkResult VKAPI_CALL
+ vk_common_GetImageDrmFormatModifierPropertiesEXT(UNUSED VkDevice device,
+                                                  VkImage _image,
+diff --git a/src/vulkan/runtime/vk_image.h b/src/vulkan/runtime/vk_image.h
+index 4518281..84c8a5e 100644
+--- a/src/vulkan/runtime/vk_image.h
++++ b/src/vulkan/runtime/vk_image.h
+@@ -80,7 +80,7 @@ struct vk_image {
+    /* wsi_image_create_info::scanout */
+    bool wsi_legacy_scanout;
+ 
+-#if DETECT_OS_LINUX || DETECT_OS_BSD
++#if DETECT_OS_LINUX || DETECT_OS_BSD || DETECT_OS_APPLE
+    /* VK_EXT_drm_format_modifier
+     *
+     * Initialized by vk_image_create/init() to DRM_FORMAT_MOD_INVALID.  It's

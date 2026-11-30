@@ -88,7 +88,48 @@
     status = "okay";
 };
 
+&usb_combophy_apb {
+    status = "okay";
+};
+
+&usb_combophy_tca {
+    status = "okay";
+};
+
 &dwc3 {
+    status = "okay";
+    /delete-property/ interrupts;
+};
+
+/*
+ * Stage-8D: Expose non-secure SPMI (Ch1 buttons + PMIC RTC), non-secure PERI_IOM (< 0x800),
+ * and polled I2C6 (SC6601A), I2C9 (bq27z561 slave), I2C10 (Pogo), I2C20 (bq27z561 master).
+ * Delete FDT interrupts on polled nodes per PRJ-027.
+ */
+&spmi {
+    status = "okay";
+};
+
+&peri_iom {
+    status = "okay";
+};
+
+&i2c6 {
+    status = "okay";
+    /delete-property/ interrupts;
+};
+
+&i2c9 {
+    status = "okay";
+    /delete-property/ interrupts;
+};
+
+&i2c10 {
+    status = "okay";
+    /delete-property/ interrupts;
+};
+
+&i2c20 {
     status = "okay";
     /delete-property/ interrupts;
 };

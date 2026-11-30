@@ -1,0 +1,110 @@
+--- a/bridge/NativeMetalObjects.rs
++++ b/bridge/NativeMetalObjects.rs
+@@ -1053,6 +1053,15 @@
+ }
+ 
+ #[unsafe(no_mangle)]
++pub extern "C" fn nmb_scanout_import_alias(buffer: *const NmbBuffer) -> usize {
++    guard(0, || {
++        let buffer = get(buffer)?.0.live()?;
++        let raw = std::ops::Deref::deref(&*buffer);
++        Ok(raw.contents().map_or(0, |p| p.as_ptr() as usize))
++    })
++}
++
++#[unsafe(no_mangle)]
+ pub extern "C" fn nmb_buffer_length(buffer: *const NmbBuffer) -> u64 {
+     guard(0, || Ok(get(buffer)?.0.bytes()))
+ }
+--- a/NativeBridgeMetalFrontend.h
++++ b/NativeBridgeMetalFrontend.h
+@@ -26,6 +26,9 @@
+ void native_bridge_metal_note(const char *what);
+ // Called once, on the thread that hit it, with the first problem's text (null: not called).
+ extern void (*native_bridge_metal_problem_hook)(const char *);
++#define NATIVE_BRIDGE_METAL_SCANOUT_FENCE 1
++extern int (*native_bridge_metal_scanout_begin)(uint64_t, const uint64_t *, size_t);
++extern void (*native_bridge_metal_scanout_end)(uint64_t, bool);
+ size_t native_bridge_metal_telemetry(char *out, size_t size);
+ // Structured cumulative artifact/driver-cache counters for offline qualification.
+ struct NmbShaderCacheStats;
+--- a/NativeBridgeMetalFrontend.mm
++++ b/NativeBridgeMetalFrontend.mm
+@@ -48,6 +48,7 @@
+ #include <unistd.h>
+ #include <sys/stat.h>
+ #include "bridge/NativeMetalObjects.h"
++extern "C" uintptr_t nmb_scanout_import_alias(const NmbBuffer *);
+ #include "SharedShaderCache.h"
+ #include "QueuePriority.h"
+ #include "NativeBridgeMetalFrontend.h"
+@@ -513,6 +514,8 @@
+ static char gFirstProblem[200];
+ // Called once with the first problem, on the thread that hit it: a polling reader missed WidgetRenderer's, which crashed within its first second.
+ void (*native_bridge_metal_problem_hook)(const char *);
++int (*native_bridge_metal_scanout_begin)(uint64_t, const uint64_t *, size_t);
++void (*native_bridge_metal_scanout_end)(uint64_t, bool);
+ // Shader priming's thread: its refusals (a vertex function primed without the vertex descriptor its app gives it) are counted, not
+ // reported, so the first problem and the last ones stay the clients' own.
+ // Process-local evidence in a diagnostic boot, carried in the existing kernel text channel.
+@@ -1084,6 +1087,7 @@
+ @property(nonatomic) IOSurfaceRef importedSurface;
+ @end
+ @interface NBTexture : NBObject
++- (uintptr_t)maliScanoutAlias;
+ @property(nonatomic) NmbTexture *handle;
+ @property(nonatomic) uint32_t pvrtc;   // the PVRTC format the texture was asked for, decoded into its RGBA8 (0: none)
+ - (void)replacePvrtcRegion:(MTLRegion)r mipmapLevel:(NSUInteger)level slice:(NSUInteger)slice withBytes:(const void *)bytes length:(size_t)length;
+@@ -1422,6 +1426,7 @@
+ - (IOSurfaceRef)iosurface {return _surface;}
+ - (NSUInteger)iosurfacePlane {return _surfacePlane;}
+ - (id<MTLBuffer>)buffer {return _surface?nil:(id<MTLBuffer>)_buffer;}
++- (uintptr_t)maliScanoutAlias {return nmb_scanout_import_alias(_buffer.handle);}
+ - (NSUInteger)bufferOffset {return _offset;}
+ - (NSUInteger)bufferBytesPerRow {return _rowBytes;}
+ - (id<MTLTexture>)parentTexture {return _parent;}
+@@ -2164,6 +2169,8 @@
+  uint32_t createCpu,createTid,commitCpu,commitTid;
+  BOOL earlyEligible;   // made by the render server's thread: its completed handlers may run at submission (see fireEarly)
+  std::vector<WatchedSource> watched;
++ std::vector<uint64_t> scanoutAliases;
++ bool scanoutWriteRegistered;
+ }
+ @property(nonatomic) NmbCommandBuffer *handle;
+ @property(nonatomic,strong) NBQueue *queue;
+@@ -3423,6 +3430,12 @@
+ @implementation NBCommandBuffer
+ - (void)noteSurfaceWrite:(NBTexture *)texture {
+  if(texture.surface)self.nativePresentation=YES;
++ if(native_bridge_metal_scanout_begin && texture.surface && texture.width==3200 && texture.height==2136) {
++  const uint64_t alias=[texture maliScanoutAlias];
++  if(!alias){[self refuse:@"display write has no imported Mali buffer"];return;}
++  if(std::find(scanoutAliases.begin(),scanoutAliases.end(),alias)==scanoutAliases.end())
++   scanoutAliases.push_back(alias);
++ }
+ }
+ // IOGPUMetalCommandBuffer's userDictionary: a mutable dictionary per command buffer, which MPS keeps its per-buffer state in (nil lost it).
+ static char kUserDictionaryKey;
+@@ -3722,6 +3735,8 @@
+  frontStage(traceNumber,self.commitIndex,8);
+  const uint64_t flushed=flushSurfaces(_surfaces);
+  frontStage(traceNumber,self.commitIndex,9,flushed,(uint32_t)_surfaces.count);
++ if(scanoutWriteRegistered)
++  native_bridge_metal_scanout_end(traceNumber,self.status==MTLCommandBufferStatusCompleted);
+  if(_dumpAppIndex) {
+   if(self.status==MTLCommandBufferStatusCompleted)for(NSDictionary *read in _dumpPassReads)dumpPrint(_dumpAppIndex,read);
+   else dumpWrite("native-metal dump cb %llu: pass snapshots failed: %s\n",(unsigned long long)_dumpAppIndex,self.error.localizedDescription.UTF8String?:"command refused");
+@@ -3821,6 +3836,13 @@
+  }
+  if(self.nativePresentation && !self.encodeFailure && !nmb_command_buffer_native_presentation(_handle))
+   [self refuse:[@"native presentation: " stringByAppendingString:lastError()]];
++ // Reserve the destination before Vulkan can write it, including commands whose scheduled
++ // handler presents it before completion. FastFB releases its lease after the last CPU read.
++ if(!self.encodeFailure && !scanoutAliases.empty()) {
++  const int result=native_bridge_metal_scanout_begin(traceNumber,scanoutAliases.data(),scanoutAliases.size());
++  if(result) [self refuse:[NSString stringWithFormat:@"register display write: 0x%x",(unsigned)result]];
++  else scanoutWriteRegistered=true;
++ }
+  if(!self.encodeFailure) {
+   frontStage(traceNumber,self.commitIndex,4);
+   const uint64_t flushed=flushSurfaces(_surfaces);

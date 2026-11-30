@@ -1,0 +1,60 @@
+diff --git a/crates/metal2vulkan-runtime/src/floor.rs b/crates/metal2vulkan-runtime/src/floor.rs
+index f907ed199..867208f11 100644
+--- a/crates/metal2vulkan-runtime/src/floor.rs
++++ b/crates/metal2vulkan-runtime/src/floor.rs
+@@ -549,7 +549,6 @@ pub(crate) const REQUIRED: &[Feature] = &[
+     feature!(vulkan13.robust_image_access => RobustImageAccess),
+     // An image read out of range answers Metal's texel exactly, alpha 1 for a format without
+     // alpha, a fetch past the view's levels included, so a read takes no check in the shader.
+-    feature!(robustness2.robust_image_access2 => RobustImageAccess2),
+     // A render pipeline's color attachments blend each by its own state, as Metal's do, and a
+     // fragment function writes and atomically updates device memory, as Metal's may. Vulkan 1.4
+     // requires both of every graphics device.
+@@ -584,15 +583,12 @@ pub(crate) const REQUIRED: &[Feature] = &[
+     feature!(core.depth_clamp => DepthClamp),
+     // A vertex or post-tessellation vertex function's `[[clip_distance]]`, the device's own
+     // clipping. Every floor driver reports it.
+-    feature!(core.shader_clip_distance => ShaderClipDistance),
+     // A render pipeline of a post-tessellation vertex function draws its patches through the
+     // device's tessellator: a synthesized control stage reads each patch's factors through their
+     // address, and the function is the evaluation stage. A device without it is below the floor.
+-    feature!(core.tessellation_shader => TessellationShader),
+     // A post-tessellation vertex function's `[[point_size]]`, which a point draw of its patches
+     // takes. Without it the device draws every such point at size 1. Every floor driver reports
+     // it.
+-    feature!(core.shader_tessellation_and_geometry_point_size => ShaderTessellationAndGeometryPointSize),
+     // A vertex function's `[[render_target_array_index]]` in a layered pass: one form, its `Layer`
+     // output (written 0 for an index at or past the pass's length), in every pass. Every venue's
+     // driver reports it.
+@@ -600,8 +596,6 @@ pub(crate) const REQUIRED: &[Feature] = &[
+     // Several viewports and scissors (`setViewports:count:`), and a vertex function's
+     // `[[viewport_array_index]]`: one form, its `ViewportIndex` output (written 0 for an index at
+     // or past the encoder's viewport count). Every venue's driver reports both.
+-    feature!(core.multi_viewport => MultiViewport),
+-    feature!(vulkan12.shader_output_viewport_index => ShaderOutputViewportIndex),
+     // A point drawn at the size its vertex function writes, up to the device's `pointSizeRange`:
+     // without it a device draws only points of size 1.0. Vulkan 1.4 and Roadmap 2022 require it
+     // of every device.
+@@ -667,6 +661,13 @@ pub(crate) const PORTABILITY: &[Feature] = &[
+ /// The features the runtime uses only where the device reports them. Each answer chooses one of
+ /// two forms; no other feature does.
+ pub(crate) const OPTIONAL: &[Feature] = &[
++    // Enabled whenever reported; on PanVK v13 these are absent and handled by translator fallbacks/gating.
++    feature!(robustness2.robust_image_access2 => RobustImageAccess2),
++    feature!(core.shader_clip_distance => ShaderClipDistance),
++    feature!(core.tessellation_shader => TessellationShader),
++    feature!(core.shader_tessellation_and_geometry_point_size => ShaderTessellationAndGeometryPointSize),
++    feature!(core.multi_viewport => MultiViewport),
++    feature!(vulkan12.shader_output_viewport_index => ShaderOutputViewportIndex),
+     feature!(vulkan12.shader_float16 => ShaderFloat16),
+     feature!(core.shader_storage_image_read_without_format => ShaderStorageImageReadWithoutFormat),
+     feature!(vulkan12.shader_buffer_int64_atomics => ShaderBufferInt64Atomics),
+@@ -1551,7 +1552,7 @@ pub(crate) fn choose(
+     };
+     match (
+         first(PRIVATE_MEMORY),
+-        first(SHARED_MEMORY),
++        first(SHARED_MEMORY).or_else(|| first(RING_MEMORY)),
+         first(RING_MEMORY),
+     ) {
+         (Some(private), Some(shared), Some(ring)) => Ok(MemoryTypes {

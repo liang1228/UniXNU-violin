@@ -559,6 +559,8 @@ def main():
     ap.add_argument("--kernelcache", type=Path, default=Path("/opt/unixnu-out/ipsw/24A446/kernelcache.decompressed"))
     ap.add_argument("--out-dir", type=Path, default=Path("/opt/unixnu-out/stage7-legacy-display/native-legacy-display"))
     ap.add_argument("--probe", type=Path, default=Path("/mnt/e/workspace/projects/unixnu-violin/source/UniXNU-violin/drivers/ViolinGopProbe/ViolinLegacyDisplayProbe.cpp"))
+    ap.add_argument("--dpu-flip-gate", action="store_true",
+                    help="Generate the board-only guard against CPU writes into DPU-owned buffers")
     ap.add_argument("--collection-slide", type=lambda s: int(s, 0), default=0x1F000000000)
     args = ap.parse_args()
 
@@ -651,6 +653,42 @@ def main():
     recipe_path = tree / "build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/iokit/DEVELOPMENT/IOPlatformExpert.cpo.json"
     record = json.loads(recipe_path.read_text().strip().rstrip(","))
     source = unixnu / "drivers/GopFramebuffer/NativeLegacyDisplay.cpp"
+    compiled_source = source
+    if args.dpu_flip_gate:
+        text = source.read_text()
+        anchor = "        // Surfaces may be write-combined (iPadOS 27 display surfaces are):"
+        if text.count(anchor) != 1:
+            raise SystemExit("Unexpected CPU fallback layout; refuse DPU gate patch")
+        blank_anchor = "            directToBoot();\n            if(!native_legacy_fill_pixels"
+        if text.count(blank_anchor) != 1:
+            raise SystemExit("Unexpected blank-fill layout; refuse DPU gate patch")
+        blank_gate = (
+            "            if (violin_dpu_flip_required()) {\n"
+            "                if (native_legacy_dpu_blank_offer(this,bw,bh)) {\n"
+            "                    shadowValid=false;gpuRequest=request;gpuTraceRequest=traceId(request);\n"
+            "                    gpuLength=blankLength;gpuRetired=false;transferred=true;\n"
+            "                    stat(8);note(8,-1,request);\n"
+            "                }\n"
+            "                return;\n"
+            "            }\n")
+        text = text.replace(blank_anchor, blank_gate+blank_anchor, 1)
+        finish_anchor = "        gpuRequest=nullptr;\n        if(gpuRetired) {"
+        if text.count(finish_anchor) != 1:
+            raise SystemExit("Unexpected FastFB completion layout")
+        text = text.replace(finish_anchor,
+            "        gpuRequest=nullptr;\n"
+            "        if(status==static_cast<int>(kIOReturnAborted)) {\n"
+            "            native_legacy_transfer_observed(kIOReturnAborted,request,0);\n"
+            "            if(gpuRetired) {gpuRetired=false;transferred=false;kickSwapQueue();}\n"
+            "            else finishTransfer(request,true);\n"
+            "            return;\n"
+            "        }\n"
+            "        if(gpuRetired) {", 1)
+        compiled_source = out / "NativeLegacyDisplay.cpp"
+        compiled_source.write_text(
+            'extern "C" bool violin_dpu_flip_required(void);\n' +
+            'extern "C" bool native_legacy_dpu_blank_offer(void *, unsigned, unsigned);\n' +
+            text.replace(anchor, "        if (violin_dpu_flip_required()) return;\n"+anchor, 1))
     raw_obj = out / "NativeLegacyDisplay.raw.o"
 
     cmd = []
@@ -659,7 +697,7 @@ def main():
     while i < len(args_list):
         v = args_list[i]
         if v == record["file"]:
-            cmd.append(str(source))
+            cmd.append(str(compiled_source))
         elif v == "-o":
             cmd.extend(["-o", str(raw_obj)])
             i += 1
@@ -681,6 +719,7 @@ def main():
         "-DNATIVE_LEGACY_CANCEL_SWAPS=1",
         "-DNATIVE_LEGACY_DEFAULT_SURFACE=1",
         "-I", str(out),
+        "-I", str(source.parent),
         "-I", str(tree / ".cache/xnu-work/osfmk"),
     ])
     (out / "compile-command.json").write_text(json.dumps(cmd, indent=2) + "\n")
@@ -853,6 +892,8 @@ def main():
         "-I", str(probe_src.parent),
         "-I", str(tree / ".cache/xnu-work/osfmk"),
     ])
+    if args.dpu_flip_gate:
+        probe_cmd.append("-DVIOLIN_DPU_FLIP_GATE=1")
     res_p = subprocess.run(probe_cmd, cwd=record["directory"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     (out / "probe-compile.log").write_text(res_p.stdout)
     if res_p.returncode != 0:
@@ -875,6 +916,8 @@ def main():
             "drivers/GopFramebuffer/NativeGOPWire.h": sha256_file(source.with_name("NativeGOPWire.h")),
         },
         "generated_abi_sha256": sha256_file(abi_header_path),
+        "compiled_source_sha256": sha256_file(compiled_source),
+        "dpu_flip_fallback_gate": args.dpu_flip_gate,
         "raw_object_sha256": sha256_file(raw_obj),
         "pac_object_sha256": sha256_file(pac_obj),
         "late_object_sha256": sha256_file(late_obj),
