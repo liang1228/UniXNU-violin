@@ -25,9 +25,6 @@ static void
 violin_stage5_watchdog_thread(void *arg, __unused wait_result_t wr)
 {
 	uint32_t sec = (uint32_t)(uintptr_t)arg;
-	if (sec == 0U || sec > 600U) {
-		sec = 15U;
-	}
 	extern void violin_psci_reset_or_off(uint32_t delay_sec, const char *reason);
 	extern int sync_internal(void);
 	extern void violin_storage_prepare_reboot(void);
