@@ -1,0 +1,14 @@
+diff --git a/drivers/PanvkDarwin/pan_kmod_darwin.c b/drivers/PanvkDarwin/pan_kmod_darwin.c
+--- a/drivers/PanvkDarwin/pan_kmod_darwin.c
++++ b/drivers/PanvkDarwin/pan_kmod_darwin.c
+@@ -635,7 +635,9 @@
+       struct pan_darwin_fence *f = s->points[i].fence;
+       if (needs_sync && f)
+          p_atomic_set(&f->host_synced, 1);
+-      if (prune) {
++      /* The completed payload can be released after a successful host sync.
++       * Keep the point value so later waits and transfers still see it. */
++      if (prune || needs_sync) {
+          fence_unref(f);
+          s->points[i].fence = NULL;
+       }
