@@ -44,6 +44,13 @@ volatile uint32_t violin_hid_driver_found = 0u;
 volatile uint32_t violin_hid_edge_install[3] = {}; /* [0]=outcome(3=ok), [1]=slots, [2]=badSlot */
 volatile uint32_t violin_hid_edge_stats[4] = {};   /* [0]=installed, [1]=begun, [2]=fromEdge, [3]=skipped */
 volatile uint32_t violin_hid_selftest_done = 0u;
+
+/* Stage-8D: Shared PMIC Consumer Button state (Report ID 2: bit0=Menu, bit1=Power, bit2=Vol+, bit3=Vol-) */
+volatile uint32_t violin_btn_hid_stage = 0u;
+volatile uint32_t violin_btn_hid_reports = 0u;
+volatile uint32_t violin_btn_selftest_done = 0u;
+static volatile uint32_t gButtonMask = 0u;
+void violin_buttons_publish(uint8_t mask);
 } // extern "C"
 
 #define VIOLIN_TOUCH_FINGERS 10
@@ -60,6 +67,22 @@ static const unsigned char kKeyboardDescriptor[] = {
     0x85,0x02,0x05,0x0c,0x09,0x40,0x09,0x30,0x09,0xe9,0x09,0xea,0x15,0x00,0x25,0x01,
     0x75,0x01,0x95,0x04,0x81,0x02,
     0x75,0x04,0x95,0x01,0x81,0x03,0xc0
+};
+
+/* Stage-8D Consumer Buttons descriptor (0x0C/0x01 Report ID 2 FIRST, minimal keyboard
+ * collection Report ID 1 second ONLY for IOHIDEventDriver matching; enforceButtonProperties
+ * strips 0x01/0x06 from DeviceUsagePairs so iPadOS keeps the on-screen keyboard visible). */
+static const unsigned char kButtonsDescriptor[] = {
+    0x05,0x0c,0x09,0x01,0xa1,0x01,0x85,0x02,
+    0x09,0x40,0x09,0x30,0x09,0xe9,0x09,0xea,
+    0x15,0x00,0x25,0x01,0x75,0x01,0x95,0x04,0x81,0x02,
+    0x75,0x04,0x95,0x01,0x81,0x03,0xc0,
+    0x05,0x01,0x09,0x06,0xa1,0x01,0x85,0x01,
+    0x05,0x07,0x19,0xe0,0x29,0xe7,0x15,0x00,0x25,0x01,
+    0x75,0x01,0x95,0x08,0x81,0x02,
+    0x75,0x08,0x95,0x01,0x81,0x03,
+    0x19,0x00,0x29,0x65,0x15,0x00,0x25,0x65,
+    0x75,0x08,0x95,0x06,0x81,0x00,0xc0
 };
 
 #define VIOLIN_FINGER_DESC \
@@ -241,10 +264,12 @@ class ViolinHidInput : public IOHIDDevice {
 
     IOWorkLoop *inputLoop = nullptr;
     IOTimerEventSource *pollTimer = nullptr;
+    bool buttonOnly = false;
     bool eventDriverFound = false;
     bool deferredFlushed = false;
     bool selftestEnabled = false;
     unsigned selftestStep = 0u;
+    uint8_t lastButtonMask = 0u;
     uint32_t lastSeq = 0u;
     int prevIds[VIOLIN_TOUCH_FINGERS] = {-1,-1,-1,-1,-1,-1,-1,-1,-1,-1};
     int prevX[VIOLIN_TOUCH_FINGERS] = {};
@@ -312,18 +337,88 @@ class ViolinHidInput : public IOHIDDevice {
                 prePage, preUsage, postPage, postUsage);
     }
 
+    static void enforceButtonProperties(IORegistryEntry *drv)
+    {
+        if (!drv) return;
+        const uint32_t prePage = readPropU32(drv, "PrimaryUsagePage");
+        const uint32_t preUsage = readPropU32(drv, "PrimaryUsage");
+
+        drv->setProperty("PrimaryUsagePage", 0x0CULL, 32u);
+        drv->setProperty("PrimaryUsage", 0x01ULL, 32u);
+        drv->setProperty("Built-In", true);
+
+        /* Pure Consumer Control (0x0C/0x01) — EXCLUDE 0x01/0x06 Keyboard so iPadOS
+         * never hides the on-screen virtual keyboard! */
+        OSArray *pairs = OSArray::withCapacity(1u);
+        OSDictionary *pair = OSDictionary::withCapacity(2u);
+        OSNumber *up = OSNumber::withNumber(0x0CULL, 32u);
+        OSNumber *u = OSNumber::withNumber(0x01ULL, 32u);
+        if (pairs && pair && up && u) {
+            pair->setObject("DeviceUsagePage", up);
+            pair->setObject("DeviceUsage", u);
+            pairs->setObject(pair);
+            drv->setProperty("DeviceUsagePairs", pairs);
+        }
+        OSSafeReleaseNULL(u);
+        OSSafeReleaseNULL(up);
+        OSSafeReleaseNULL(pair);
+        OSSafeReleaseNULL(pairs);
+
+        const uint32_t postPage = readPropU32(drv, "PrimaryUsagePage");
+        const uint32_t postUsage = readPropU32(drv, "PrimaryUsage");
+        kprintf("[VIOLIN_BTN_HID] drv_usage pre=(0x%x/0x%x) post=(0x%x/0x%x)\n",
+                prePage, preUsage, postPage, postUsage);
+    }
+
     bool ensureEventDriver()
     {
         if (!eventDriverFound) {
             IORegistryEntry *drv = findEventDriver(this, 4u);
             if (drv) {
                 eventDriverFound = true;
-                violin_hid_driver_found = 1u;
-                enforceDigitizerProperties(drv);
-                violin_edge::install(drv);
+                if (buttonOnly) {
+                    enforceButtonProperties(drv);
+                    violin_btn_hid_stage = 5u;
+                } else {
+                    violin_hid_driver_found = 1u;
+                    enforceDigitizerProperties(drv);
+                    violin_edge::install(drv);
+                }
             }
         }
         return eventDriverFound;
+    }
+
+    static void buttonsNotify(void *ctx)
+    {
+        auto *self = static_cast<ViolinHidInput *>(ctx);
+        if (self && self->inputLoop) {
+            self->inputLoop->runAction(&ViolinHidInput::buttonsAction, self);
+        }
+    }
+
+    static IOReturn buttonsAction(OSObject *owner, void *, void *, void *, void *)
+    {
+        auto *self = OSDynamicCast(ViolinHidInput, owner);
+        if (self) self->buttonsSend();
+        return kIOReturnSuccess;
+    }
+
+    void buttonsSend()
+    {
+        if (!ensureEventDriver()) return;
+        const uint8_t mask = static_cast<uint8_t>(__atomic_load_n(&gButtonMask, __ATOMIC_ACQUIRE) & 0x0Fu);
+        if (mask == lastButtonMask && violin_btn_hid_reports > 0u) return;
+        lastButtonMask = mask;
+        unsigned char report[2] = { 2u, mask };
+        IOBufferMemoryDescriptor *buf = IOBufferMemoryDescriptor::withBytes(report, sizeof(report), kIODirectionNone);
+        IOReturn rc = buf ? handleReport(buf, 0u, 0u) : kIOReturnNoMemory;
+        OSSafeReleaseNULL(buf);
+        uint32_t n = __atomic_add_fetch(&violin_btn_hid_reports, 1u, __ATOMIC_RELAXED);
+        if (n <= 12u || rc != kIOReturnSuccess) {
+            kprintf("[VIOLIN_BTN_HID] report #%u mask=0x%x rc=0x%x\n",
+                    n, static_cast<unsigned>(mask), static_cast<unsigned>(rc));
+        }
     }
 
     static void touchNotify(void *ctx)
@@ -424,6 +519,21 @@ class ViolinHidInput : public IOHIDDevice {
             src->setTimeoutMS(500u);
             return;
         }
+        if (self->buttonOnly) {
+            if (self->selftestEnabled && violin_btn_selftest_done == 0u) {
+                /* Safe Volume+ / Volume- press-release cycle (never Power!) to verify Consumer HID path in QEMU */
+                static const uint8_t kSeq[4] = { 0x04u, 0x00u, 0x08u, 0x00u };
+                if (self->selftestStep < 4u) {
+                    violin_buttons_publish(kSeq[self->selftestStep++]);
+                    src->setTimeoutMS(50u);
+                    return;
+                }
+                violin_btn_selftest_done = 1u;
+                kprintf("[VIOLIN_BTN_HID] SELFTEST PASS reports=%u\n", violin_btn_hid_reports);
+            }
+            src->setTimeoutMS(1000u);
+            return;
+        }
         if (self->selftestEnabled && violin_hid_selftest_done == 0u) {
             /* Inject a 6-step synthetic bottom-edge swipe up to verify full PAC path in QEMU */
             static const int kYs[6] = {32600, 31500, 29000, 25000, 20000, 14000};
@@ -445,13 +555,25 @@ class ViolinHidInput : public IOHIDDevice {
     }
 
 public:
+    void setButtonOnly(bool enable) { buttonOnly = enable; }
+    void notifyButtons() { buttonsNotify(this); }
     IOWorkLoop *getWorkLoop() const override { return inputLoop; }
-    OSString *newTransportString() const override { return OSString::withCString("SPI"); }
-    OSString *newProductString() const override { return OSString::withCString("Violin NVT-36536 Touch"); }
+    OSString *newTransportString() const override
+    {
+        return OSString::withCString(buttonOnly ? "SPMI" : "SPI");
+    }
+    OSString *newProductString() const override
+    {
+        return OSString::withCString(buttonOnly ? "Violin PMIC Buttons" : "Violin NVT-36536 Touch");
+    }
 
     IOReturn newReportDescriptor(IOMemoryDescriptor **out) const override
     {
         if (!out) return kIOReturnBadArgument;
+        if (buttonOnly) {
+            *out = IOBufferMemoryDescriptor::withBytes(kButtonsDescriptor, sizeof(kButtonsDescriptor), kIODirectionNone);
+            return *out ? kIOReturnSuccess : kIOReturnNoMemory;
+        }
         /* Put Touch Screen (0x0D/0x04) FIRST so IOHIDDevice & IOHIDInterface publish
          * PrimaryUsagePage=0x0D / PrimaryUsage=0x04; keep kKeyboardDescriptor second
          * only so 24A446 IOHIDEventDriver's built-in personality matches IOHIDInterface. */
@@ -468,15 +590,22 @@ public:
         if (!inputLoop) return false;
         if (!setProperty("HIDDefaultBehavior", true)) return false;
         setProperty("Built-In", true);
-        setProperty("DisplayIntegrated", true);
-        setProperty("DigitizerCollectionDispatch", true);
-        setProperty("ReportInterval", 8333ULL, 32u);
+        if (!buttonOnly) {
+            setProperty("DisplayIntegrated", true);
+            setProperty("DigitizerCollectionDispatch", true);
+            setProperty("ReportInterval", 8333ULL, 32u);
+        }
 
         unsigned st = 0u;
-        selftestEnabled = PE_parse_boot_argn("violin-hid-selftest", &st, sizeof(st)) && st == 1u;
+        if (buttonOnly) {
+            selftestEnabled = PE_parse_boot_argn("violin-btn-selftest", &st, sizeof(st)) && st == 1u;
+        } else {
+            selftestEnabled = PE_parse_boot_argn("violin-hid-selftest", &st, sizeof(st)) && st == 1u;
+        }
 
         if (!IOHIDDevice::start(provider)) return false;
-        kprintf("[VIOLIN_HID] dev_usage page=0x%x usage=0x%x\n",
+        kprintf("[%s] dev_usage page=0x%x usage=0x%x\n",
+                buttonOnly ? "VIOLIN_BTN_HID" : "VIOLIN_HID",
                 readPropU32(this, "PrimaryUsagePage"), readPropU32(this, "PrimaryUsage"));
         pollTimer = IOTimerEventSource::timerEventSource(this, &ViolinHidInput::tick);
         if (!pollTimer || inputLoop->addEventSource(pollTimer) != kIOReturnSuccess) {
@@ -484,14 +613,18 @@ public:
             IOHIDDevice::stop(provider);
             return false;
         }
-        violin_touch_set_sink(&ViolinHidInput::touchNotify, this);
+        if (!buttonOnly) {
+            violin_touch_set_sink(&ViolinHidInput::touchNotify, this);
+        }
         pollTimer->setTimeoutMS(500u);
         return true;
     }
 
     void stop(IOService *provider) override
     {
-        violin_touch_set_sink(nullptr, nullptr);
+        if (!buttonOnly) {
+            violin_touch_set_sink(nullptr, nullptr);
+        }
         if (pollTimer) {
             pollTimer->cancelTimeout();
             if (inputLoop) inputLoop->removeEventSource(pollTimer);
@@ -513,6 +646,16 @@ extern "C" {
 void violin_hid_input_static_init(void) __asm__("__GLOBAL__sub_I_ViolinHidInput.cpp");
 
 static IOService *gViolinHidDev = nullptr;
+static ViolinHidInput *gViolinBtnHidDev = nullptr;
+
+void violin_buttons_publish(uint8_t mask)
+{
+    __atomic_store_n(&gButtonMask, static_cast<uint32_t>(mask & 0x0Fu), __ATOMIC_RELEASE);
+    ViolinHidInput *btn = __atomic_load_n(&gViolinBtnHidDev, __ATOMIC_ACQUIRE);
+    if (btn != nullptr) {
+        btn->notifyButtons();
+    }
+}
 
 void violin_hid_input_init(IOService *nub)
 {
@@ -556,5 +699,23 @@ void violin_hid_input_init(IOService *nub)
     violin_hid_stage = 4u;
     kprintf("[VIOLIN_HID] PASS: ViolinHidInput registered (%p) on %s\n",
             dev, prov->getName() ? prov->getName() : "<nub>");
+
+    /* Stage-8D: Register second button-only Consumer Control instance (0x0C/0x01) */
+    violin_btn_hid_stage = 1u;
+    auto *btnDev = new ViolinHidInput;
+    if (btnDev) {
+        btnDev->setButtonOnly(true);
+        if (btnDev->init() && btnDev->attach(prov) && btnDev->start(prov)) {
+            btnDev->registerService();
+            __atomic_store_n(&gViolinBtnHidDev, btnDev, __ATOMIC_RELEASE);
+            violin_btn_hid_stage = 4u;
+            kprintf("[VIOLIN_BTN_HID] PASS: ViolinHidInput buttons registered (%p) on %s\n",
+                    btnDev, prov->getName() ? prov->getName() : "<nub>");
+        } else {
+            btnDev->detach(prov);
+            btnDev->release();
+            kprintf("[VIOLIN_BTN_HID] FAIL: buttons attach/start failed\n");
+        }
+    }
 }
 } // extern "C"

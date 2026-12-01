@@ -8,6 +8,7 @@
  */
 
 #include <IOKit/IODeviceMemory.h>
+#include <IOKit/IOBufferMemoryDescriptor.h>
 #include <IOKit/IOLib.h>
 #include <IOKit/IOMemoryDescriptor.h>
 #include <IOKit/IOPlatformExpert.h>
@@ -21,11 +22,16 @@
 #include <pexpert/pexpert.h>
 
 #include "ViolinFastFbCore.h"
+#include "ViolinDpuFlipCore.h"
 
 extern "C" {
 void kprintf(const char *fmt, ...);
 void flush_dcache64(addr64_t addr, unsigned count, int phys);
 void native_legacy_gpu_complete(void *display, int status);
+bool xring_mali_scanout_init() __attribute__((weak_import));
+void xring_mali_scanout_read_begin(IOMemoryDescriptor *memory) __attribute__((weak_import));
+bool xring_mali_scanout_read_wait() __attribute__((weak_import));
+void xring_mali_scanout_read_end() __attribute__((weak_import));
 
 /* Globalized static constructor from NativeLegacyDisplay.late.o (__mod_init_func removed). */
 void native_legacy_display_static_init(void) __asm__("__GLOBAL__sub_I_NativeLegacyDisplay.cpp");
@@ -97,6 +103,7 @@ static IOLock *gFastFbLock = nullptr;
 static uint32_t gFastFbWorkers = 0;
 static uint32_t gFastFbFlush = 1;
 static bool gFastFbBusy = false;
+static bool gMaliScanout = false;
 static uint32_t gFastFbGen = 0;
 static uint32_t gFastFbRemaining = 0;
 static void *gJobDisplay = nullptr;
@@ -109,6 +116,83 @@ static uint32_t gJobHeight = 0;
 static uint64_t gJobStartTicks = 0;
 static uint32_t gJobMapGen = 0;
 static bool gJobMapFailed = false;
+static bool gJobProducerFailed = false;
+static bool gJobBlank = false;
+static uint8_t *gJobDstVa = nullptr;
+static ViolinDpuFlip gDpuFlip = {};
+static bool gDpuFlipActive = false;
+static IOMemoryMap *gDpuMap = nullptr;
+static IOBufferMemoryDescriptor *gDpuBackDesc = nullptr;
+static bool gDpuBackPrepared = false;
+static uint8_t *gDpuVa[2] = {};
+static uint32_t gDpuFlips = 0;
+
+bool violin_dpu_flip_required(void) { return gDpuFlipActive; }
+
+static uint32_t violin_dpu_read(void *ctx, uint32_t off)
+{
+    return static_cast<volatile uint32_t *>(ctx)[off / 4u];
+}
+static void violin_dpu_write(void *ctx, uint32_t off, uint32_t value)
+{
+    static_cast<volatile uint32_t *>(ctx)[off / 4u] = value;
+    __asm__ volatile("dsb sy" ::: "memory");
+}
+static void violin_dpu_delay(void *) { IODelay(10); }
+
+static void violin_dpu_flip_init_mapping(uint64_t pa, uint64_t len)
+{
+    unsigned enabled = 0u, qemu = 0u;
+    PE_parse_boot_argn("violin-dpu-flip", &enabled, sizeof(enabled));
+    PE_parse_boot_argn("violin_qemu", &qemu, sizeof(qemu));
+    if (enabled != 1u || qemu != 0u) return;
+#if !defined(VIOLIN_DPU_FLIP_GATE)
+    kprintf("[VIOLIN_DPU_FLIP] BLOCKED: build lacks CPU fallback guard\n");
+    return;
+#endif
+    IODeviceMemory *mem = IODeviceMemory::withRange(0xE7000000ULL, 0x19000ULL);
+    if (!mem) return;
+    gDpuMap = mem->map(kIOMapAnywhere | kIOMapInhibitCache);
+    mem->release();
+    if (!gDpuMap || !gDpuMap->getVirtualAddress() || gDpuMap->getLength() < 0x18008ULL) goto fail;
+    {
+        ViolinDpuIo io = {reinterpret_cast<void *>(gDpuMap->getVirtualAddress()),
+                         violin_dpu_read, violin_dpu_write, violin_dpu_delay};
+        const uint64_t allocLen = (len + 0x3fffULL) & ~0x3fffULL;
+        IOOptionBits opts = static_cast<IOOptionBits>(kIODirectionInOut) |
+                            static_cast<IOOptionBits>(kIOMemoryMapperNone) |
+                            static_cast<IOOptionBits>(kIOMemoryPhysicallyContiguous) |
+                            static_cast<IOOptionBits>(kIOMapWriteCombineCache);
+        gDpuBackDesc = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
+            kernel_task, opts, allocLen, ((1ULL << 40)-1ULL) & ~0x3fffULL);
+        if (!gDpuBackDesc || gDpuBackDesc->prepare() != kIOReturnSuccess) goto fail;
+        gDpuBackPrepared = true;
+        IOByteCount segLen = 0;
+        const uint64_t back = gDpuBackDesc->getPhysicalSegment(0, &segLen, kIOMemoryMapperNone);
+        if (segLen < allocLen || !gDpuBackDesc->getBytesNoCopy()) goto fail;
+        kprintf("[VIOLIN_DPU_FLIP] preflight ctl=0x%x mode=0x%x cfg=0x%x raw=0x%x base=0x%llx\n",
+                io.read(io.ctx, 0x130dc), io.read(io.ctx, 0x13000),
+                io.read(io.ctx, 0x308), io.read(io.ctx, 0x748),
+                static_cast<unsigned long long>(violin_dpu_base(io)));
+        if (!violin_dpu_flip_init(&gDpuFlip, io, pa, back, len,
+                                  static_cast<uint32_t>(gViolinGopStride))) goto fail;
+        gDpuVa[0] = gViolinWcVa;
+        gDpuVa[1] = static_cast<uint8_t *>(gDpuBackDesc->getBytesNoCopy());
+        gDpuFlipActive = true;
+        kprintf("[VIOLIN_DPU_FLIP] READY front=0x%llx back=0x%llx bytes=%llu\n",
+                static_cast<unsigned long long>(pa), static_cast<unsigned long long>(back),
+                static_cast<unsigned long long>(len));
+        return;
+    }
+fail:
+    kprintf("[VIOLIN_DPU_FLIP] BLOCKED: scanout preconditions or mapping; no register writes\n");
+    if (gDpuBackPrepared) {
+        (void)gDpuBackDesc->complete();
+        gDpuBackPrepared = false;
+    }
+    OSSafeReleaseNULL(gDpuBackDesc);
+    OSSafeReleaseNULL(gDpuMap);
+}
 
 static inline uint64_t readCntpct(void)
 {
@@ -135,24 +219,29 @@ static void violin_fastfb_worker(void *arg, wait_result_t)
         const uint32_t width = gJobWidth;
         const uint32_t height = gJobHeight;
         const uint32_t nworkers = gFastFbWorkers;
+        uint8_t *dstVa = gJobDstVa;
+        const bool blank = gJobBlank;
+        const bool maliRead = gMaliScanout && !blank;
         IOLockUnlock(gFastFbLock);
 
         bool failed = false;
         const uint8_t *srcVa = nullptr;
 
         if (idx == 0u) {
-            IOMemoryMap *smap = mem ? mem->map(kIOMapAnywhere | kIOMapReadOnly | kIOMapCopybackCache) : nullptr;
+            const bool ready = !maliRead || xring_mali_scanout_read_wait();
+            IOMemoryMap *smap = ready && mem ? mem->map(kIOMapAnywhere | kIOMapReadOnly | kIOMapCopybackCache) : nullptr;
             uint64_t need = srcStride * static_cast<uint64_t>(height);
-            if (!smap || !smap->getVirtualAddress() || smap->getLength() < need) {
+            if (!blank && (!smap || !smap->getVirtualAddress() || smap->getLength() < need)) {
                 OSSafeReleaseNULL(smap);
                 failed = true;
-            } else {
+            } else if (smap) {
                 srcVa = reinterpret_cast<const uint8_t *>(smap->getVirtualAddress());
             }
             IOLockLock(gFastFbLock);
             gJobSrcMap = smap;
             gJobSrcVa = srcVa;
             gJobMapFailed = failed;
+            gJobProducerFailed = !ready;
             gJobMapGen = myGen;
             IOLockWakeup(gFastFbLock, &gJobMapGen, false);
             IOLockUnlock(gFastFbLock);
@@ -166,30 +255,52 @@ static void violin_fastfb_worker(void *arg, wait_result_t)
             IOLockUnlock(gFastFbLock);
         }
 
-        if (!failed && srcVa != nullptr && gViolinWcVa != nullptr) {
+        if (!failed && (blank || srcVa != nullptr) && gViolinWcVa != nullptr) {
             struct ViolinFbBand bands[VIOLIN_FASTFB_MAX_WORKERS];
             uint32_t nbands = violin_fastfb_split_bands(height, nworkers, bands);
             if (idx < nbands && bands[idx].y_count > 0u) {
                 uint64_t bandOff = static_cast<uint64_t>(bands[idx].y_start) * srcStride;
                 uint64_t bandLen = static_cast<uint64_t>(bands[idx].y_count) * srcStride;
-                if (gFastFbFlush != 0u && bandLen <= 0xFFFFFFFFULL) {
-                    flush_dcache64(reinterpret_cast<addr64_t>(srcVa + bandOff),
-                                   static_cast<unsigned>(bandLen), 0);
+                if (blank) {
+                    violin_dpu_blank_band(dstVa, gViolinGopStride, width,
+                                           bands[idx].y_start, bands[idx].y_count);
+                } else {
+                    if (gFastFbFlush != 0u && bandLen <= 0xFFFFFFFFULL) {
+                        flush_dcache64(reinterpret_cast<addr64_t>(srcVa + bandOff),
+                                       static_cast<unsigned>(bandLen), 0);
+                    }
+                    (void)violin_fastfb_copy_band(dstVa, gViolinGopStride,
+                                                  srcVa, srcStride,
+                                                  width, bands[idx].y_start, bands[idx].y_count);
                 }
-                (void)violin_fastfb_copy_band(gViolinWcVa, gViolinGopStride,
-                                              srcVa, srcStride,
-                                              width, bands[idx].y_start, bands[idx].y_count);
                 __asm__ volatile("dsb oshst" ::: "memory");
             }
         }
 
         if (__atomic_sub_fetch(&gFastFbRemaining, 1u, __ATOMIC_ACQ_REL) == 0u) {
+            if (maliRead) xring_mali_scanout_read_end();
             uint64_t endTicks = readCntpct();
+            if (gDpuFlipActive && !gJobMapFailed) {
+                if (!violin_dpu_flip_commit(&gDpuFlip)) {
+                    gJobMapFailed = true;
+                    kprintf("[VIOLIN_DPU_FLIP] FAULT: acknowledgement failed; buffers quarantined\n");
+                } else {
+                    ++gDpuFlips;
+                    if (blank)
+                        kprintf("[VIOLIN_DPU_FLIP] BLANK_ACK #%u\n", gDpuFlips);
+                    if (gDpuFlips <= 5u || (gDpuFlips % 240u) == 0u)
+                        kprintf("[VIOLIN_DPU_FLIP] ACK #%u front=0x%llx raw=0x%x rdma_irq=0x%x\n", gDpuFlips,
+                                static_cast<unsigned long long>(gDpuFlip.pa[gDpuFlip.front]),
+                                gDpuFlip.io.read(gDpuFlip.io.ctx, 0x748),
+                                gDpuFlip.io.read(gDpuFlip.io.ctx, 0x130cc));
+                }
+            }
             void *disp = nullptr;
             IOMemoryDescriptor *relMem = nullptr;
             IOMemoryMap *relMap = nullptr;
             uint64_t startTicks = 0;
             bool jobFail = false;
+            bool producerFailed = false;
 
             IOLockLock(gFastFbLock);
             disp = gJobDisplay;
@@ -197,6 +308,7 @@ static void violin_fastfb_worker(void *arg, wait_result_t)
             relMap = gJobSrcMap;
             startTicks = gJobStartTicks;
             jobFail = gJobMapFailed;
+            producerFailed = gJobProducerFailed;
             gJobDisplay = nullptr;
             gJobMemory = nullptr;
             gJobSrcMap = nullptr;
@@ -211,16 +323,19 @@ static void violin_fastfb_worker(void *arg, wait_result_t)
                 __atomic_add_fetch(&violin_fastfb_frames, 1u, __ATOMIC_RELAXED);
                 native_legacy_copy_timing_observed(endTicks - startTicks,
                                                    static_cast<uint64_t>(width) * static_cast<uint64_t>(height) * 4ULL);
-            } else {
+            } else if (!producerFailed) {
                 __atomic_add_fetch(&violin_fastfb_fallbacks, 1u, __ATOMIC_RELAXED);
             }
-            native_legacy_gpu_complete(disp, jobFail ? -1 : 0);
+            const int status = producerFailed ? static_cast<int>(kIOReturnAborted) : (jobFail ? -1 : 0);
+            native_legacy_gpu_complete(disp, status);
         }
     }
 }
 
 static void violin_fastfb_init(uint64_t pa, uint64_t len, uint32_t width, uint32_t height)
 {
+    /* A client reconnect must keep the acknowledged front and worker ownership. */
+    if (gDpuFlipActive) return;
     unsigned en = 1u;
     PE_parse_boot_argn("violin-fast-fb", &en, sizeof(en));
     if (en == 0u) {
@@ -286,6 +401,10 @@ static void violin_fastfb_init(uint64_t pa, uint64_t len, uint32_t width, uint32
         return;
     }
     gFastFbWorkers = started;
+    gMaliScanout = &xring_mali_scanout_init && &xring_mali_scanout_read_begin &&
+                   &xring_mali_scanout_read_wait && &xring_mali_scanout_read_end &&
+                   xring_mali_scanout_init();
+    violin_dpu_flip_init_mapping(pa, len);
     __atomic_store_n(&violin_fastfb_active, 1u, __ATOMIC_RELEASE);
     kprintf("[VIOLIN_FASTFB] PASS: WC pa=0x%llx va=%p bytes=0x%llx stride=%llu workers=%u flush=%u\n",
             static_cast<unsigned long long>(pa), gViolinWcVa,
@@ -495,23 +614,29 @@ void native_legacy_frame_colors_observed(const uint32_t *colors, const uint64_t 
     (void)colors; (void)counts; (void)other;
 }
 
-bool native_legacy_gpu_offer(void *display, IOMemoryDescriptor *memory, uint64_t stride,
-                             uint32_t width, uint32_t height, uint32_t format)
+static bool violin_fastfb_offer(void *display, IOMemoryDescriptor *memory, uint64_t stride,
+                                 uint32_t width, uint32_t height, uint32_t format, bool blank)
 {
     /* NGP_BGRX8888 == 1 (NativeGOPWire.h). Fall back cleanly for half-float or inactive WC. */
     if (__atomic_load_n(&violin_fastfb_active, __ATOMIC_ACQUIRE) == 0u ||
-        format != 1u || display == nullptr || memory == nullptr || gViolinWcVa == nullptr) {
+        format != 1u || display == nullptr || (!blank && memory == nullptr) || gViolinWcVa == nullptr) {
         return false;
     }
-    if (!violin_fastfb_validate(width, height, stride, memory->getLength(),
+    if (blank && !gDpuFlipActive) return false;
+    if (!blank && !violin_fastfb_validate(width, height, stride, memory->getLength(),
                                 gViolinGopStride, gViolinWcBytes)) {
         return false;
     }
-    memory->retain();
+    if (memory) memory->retain();
     IOLockLock(gFastFbLock);
     if (gFastFbBusy || gFastFbWorkers == 0u) {
         IOLockUnlock(gFastFbLock);
-        memory->release();
+        if (memory) memory->release();
+        return false;
+    }
+    if (gDpuFlipActive && (gDpuFlip.fault || width != gViolinGopWidth || height != gViolinGopHeight)) {
+        IOLockUnlock(gFastFbLock);
+        if (memory) memory->release();
         return false;
     }
     gJobDisplay = display;
@@ -523,12 +648,26 @@ bool native_legacy_gpu_offer(void *display, IOMemoryDescriptor *memory, uint64_t
     gJobSrcMap = nullptr;
     gJobSrcVa = nullptr;
     gJobMapFailed = false;
+    gJobBlank = blank;
+    gJobDstVa = gDpuFlipActive ? gDpuVa[gDpuFlip.front ^ 1u] : gViolinWcVa;
     gFastFbRemaining = gFastFbWorkers;
     gFastFbBusy = true;
+    if (gMaliScanout && !blank) xring_mali_scanout_read_begin(memory);
     ++gFastFbGen;
     IOLockWakeup(gFastFbLock, &gFastFbGen, false);
     IOLockUnlock(gFastFbLock);
     return true;
+}
+
+bool native_legacy_gpu_offer(void *display, IOMemoryDescriptor *memory, uint64_t stride,
+                             uint32_t width, uint32_t height, uint32_t format)
+{
+    return violin_fastfb_offer(display, memory, stride, width, height, format, false);
+}
+
+bool native_legacy_dpu_blank_offer(void *display, uint32_t width, uint32_t height)
+{
+    return violin_fastfb_offer(display, nullptr, gViolinGopStride, width, height, 1u, true);
 }
 
 void native_legacy_gpu_fallback_observed(int status)

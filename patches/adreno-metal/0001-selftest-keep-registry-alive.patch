@@ -1,0 +1,15 @@
+diff --git a/bridge/NativeMetalBridge.rs b/bridge/NativeMetalBridge.rs
+index 4cb9537..2843095 100644
+--- a/bridge/NativeMetalBridge.rs
++++ b/bridge/NativeMetalBridge.rs
+@@ -391,8 +391,8 @@ fn quartzcore(run: &mut Run, device: &Device, bytes: &[u8]) -> Result<(), String
+ 
+ fn selftest(run: &mut Run, loader: &CStr, cache: &CStr, qc: &[u8]) -> u32 {
+     run.step(0x6501);
+-    let device = match open(loader, cache) {
+-        Ok((device, _registry)) => device,
++    let (device, _registry) = match open(loader, cache) {
++        Ok(opened) => opened,
+         Err(why) => return run.fail(0x6501, why),
+     };
+     run.step(0x6502);
