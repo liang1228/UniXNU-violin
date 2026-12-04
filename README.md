@@ -37,23 +37,24 @@ On real **Xiaomi Pad 7S Pro (`violin`)** hardware with unlocked bootloader (dual
 - **No Mali GPU acceleration / Wi-Fi / BT / Audio** yet (display uses CPU software composition via `NativeLegacyDisplay`).
 - **Zero Apple binaries included**: you must supply your own legally obtained `ipados-27.0.1-24A446` IPSW assets locally.
 
-## Repository Layout (3 Public Repos + Upstream UniXNU)
+## Repository Layout (4 Public Repos + Upstream UniXNU)
 
-Clone all four repositories as siblings under a common directory:
+Clone the repositories as siblings under a common directory (use `--recurse-submodules` on `UniXNU-violin` to fetch the `modules/usb-mirror` reverse-control submodule):
 
 ```sh
 git clone https://github.com/UniXNU/UniXNU.git
 git -C UniXNU checkout 8542980
 git clone https://github.com/liang1228/UniXNU-xring-o1-common.git
-git clone https://github.com/liang1228/UniXNU-violin.git
+git clone --recurse-submodules https://github.com/liang1228/UniXNU-violin.git
 git clone https://github.com/liang1228/uefi-violin.git
 ```
 
-| Repository | Role | Release Tag |
+| Repository | Role | Release Tag / Path |
 | --- | --- | --- |
 | [`liang1228/UniXNU-violin`](https://github.com/liang1228/UniXNU-violin) | Device port, XNU patches, `ViolinGopProbe`, `ViolinRamOverlay`, Stage-8A build & hook pipeline | `v0.1.0-stage8a-bootable` |
 | [`liang1228/UniXNU-xring-o1-common`](https://github.com/liang1228/UniXNU-xring-o1-common) | Shared XRING O1 SoC drivers (`ArmCpu`, `XringUfsRoot`, `XringGpio`, `XringI2c`, `XringDwc3` Slice 1) | `v0.1.0-stage8a-bootable` |
 | [`liang1228/uefi-violin`](https://github.com/liang1228/uefi-violin) | EDK2 UEFI firmware (`ViolinPkg`) & `VNPDISK2` FAT32 boot payload builder | `v0.1.0-stage8a-bootable` |
+| [`liang1228/UniXNU-usb-mirror`](https://github.com/liang1228/UniXNU-usb-mirror) | Standalone USB-C live screen mirroring, serial console streaming & remote touch/button reverse-control module (Git submodule) | `modules/usb-mirror` |
 
 ## Building the Bootable Stage-8A Image
 

@@ -10,7 +10,7 @@ summary = "Xiaomi Pad 7S Pro (O81A, XRING O1) Format 2 device repository targeti
 id = "configuration"
 status = "planned"
 components = []
-paths = ["board.toml", "feeds.toml", "local.toml.example", "configs/**", ".github/**", ".gitignore"]
+paths = ["board.toml", "feeds.toml", "local.toml.example", "configs/**", ".github/**", ".gitignore", ".gitmodules"]
 inputs = [
   "UniXNU Format 2 schema and arm64e profiles (ipados-27.0.1-24A446 primary, macos-27.3-26C5035r override).",
   "Shared XRING O1 SoC repository (UniXNU-xring-o1-common) pinned locally via local.toml during development.",
@@ -471,7 +471,7 @@ evidence = []
 id = "diagnostics"
 status = "planned"
 components = []
-paths = ["porting.toml", "README.md", "AGENTS.md", "diagnostics/stage9d/**", "scripts/stage8d/**", "scripts/stage8e/**", "scripts/stage8f/**"]
+paths = ["porting.toml", "README.md", "AGENTS.md", "diagnostics/stage9d/**", "scripts/stage8d/**", "scripts/stage8e/**", "scripts/stage8f/**", "modules/usb-mirror"]
 inputs = [
   "UniXNU UniXNUPkg QEMU smoke harness verified on host (outputs/qemu-smoke-20261124 in parent workspace).",
   "Live 2026-11-24 violin hardware baseline (10-core PAC/CNTFRQ probe, running-fdt.dtb, /proc/iomem, raw GPT, boot/vendor_boot v4 headers).",
