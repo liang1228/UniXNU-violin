@@ -29,6 +29,7 @@ procedure = [
 findings = [
   "Live OS4.0.6.0.XOTCNXM running FDT (1c13390e..., 490,412 B) differs from the 2026-11-17 FDT snapshot (a6b4ba0f...) and confirms root compatible XiaoMi,Xring_o1-o81a-pad.",
   "Dual arm64e target profiles (ipados-27.0.1-24A446 and macos-27.3-26C5035r) resolve cleanly; Stage-3 switched board.toml to example = false with real ViolinPkg DSC/FD paths, source corecrypto bootstrap, and device-scoped Linux arm64e toolchain shim + prepare-xnu.py without modifying upstream UniXNU.",
+  "Added .gitmodules pinning the standalone reverse-control module https://github.com/liang1228/UniXNU-usb-mirror.git at modules/usb-mirror (commit ead520e).",
 ]
 completion = [
   "All Format 2 config fragments, patch series, ADT generation, and upstream git pins resolve with board.example = false once uefi-violin exists.",
@@ -492,6 +493,7 @@ findings = [
   "Stage-3 added pre-MMU start.s PA ramoops checkpoints and post-MMU pe_serial.c ml_io_map_wcomb dual-ring console (violin_ramoops=1) plus PSCI reset/off hooks, capturing byte-identical 34,279 B live arm64e XNU boot logs (SHA-256 68f9e2b9...) without touching physical dwuart3@0xEC118000.",
   "Stage-4 removed the pre-serial_init PSCI guard in violin_psci_reset_or_off() and added a non-blocking cntpct_el0 timer probe before IOSleep(200) in bsd_init(), capturing byte-identical 39,258 B live prelinked MH_FILESET + ArmCpu + APFS + bsd_init() ramoops logs (SHA-256 66dad7bc...) with clean automatic fallback to untouched slot a.",
   "The 2026-11-30 Stage-9D 30-minute run logged [XNU_STAGE5_WATCHDOG] armed for 1800s followed 15 seconds later by TIMEOUT after 15s. The final Stage-8E bsd_init hook showed that sec > 600U was replaced with sec = 15U although the arm message printed the original boot argument. The hook now preserves the requested duration and its host regression rejects both the clamp and the 15-second assignment.",
+  "Mounted standalone USB-C live screen mirroring and remote touch/button reverse-control module (liang1228/UniXNU-usb-mirror @ ead520e) as Git submodule modules/usb-mirror; verified 10/10 Python + headless Chrome tests, WSL C11 ASan/UBSan + C11-to-Python ScreenWire interop (0 errors), and arm64e XringDwc3Cdc.cpp dual-mode compile + PAC audit (0 warnings).",
 ]
 completion = [
   "Every claimed milestone records exact commands, commits, logs, and host vs EL1/hardware boundaries.",
