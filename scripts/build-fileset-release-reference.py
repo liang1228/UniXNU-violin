@@ -161,7 +161,7 @@ def main():
                XNU_AVAILABILITY_PL=str(sdk/'usr/local/libexec/availability.pl'))
     linux_make_args = []
     if os.uname().sysname == 'Linux':
-        clt = os.environ.get('CLT_PREFIX', '/opt/unixnu-out/toolchain-arm64e/CommandLineTools/usr')
+        clt = os.environ.get('CLT_PREFIX', '${UNIXNU_OUT_DIR:-./out}/toolchain-arm64e/CommandLineTools/usr')
         env.setdefault('PLATFORM', 'iPhoneOS')
         env.setdefault('HOST_CC', f'{clt}/bin/xnu-host-cc')
         env.setdefault('MIGCOM', f'{clt}/libexec/migcom')

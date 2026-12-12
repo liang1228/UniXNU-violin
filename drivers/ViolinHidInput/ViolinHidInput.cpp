@@ -1,14 +1,22 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 /*
- * ViolinHidInput.cpp — 24A446 arm64e IOHIDDevice multi-touch + bottom-edge
- * swipe driver for Xiaomi Pad 7S Pro (violin / O81A, 3200x2136).
+ * ViolinHidInput.cpp — 24A446 arm64e IOHIDDevice multi-role input driver for
+ * Xiaomi Pad 7S Pro (violin / O81A, 3200x2136):
+ *   - Role 0 (kRoleTouchScreen): 10-finger NVT-36536 Touch Screen + 220-slot
+ *     IOHIDEventDriver::dispatchEvent bottom-edge swipe wrapper (kFromEdgeTip).
+ *   - Role 1 (kRoleButtons): PMIC Consumer Control Buttons (Vol+/Vol-/Power/Menu).
+ *   - Role 2 (kRolePogoKbdPointer): Track E1 Nanosic WN8030 Pogo Keyboard (Report 1),
+ *     Consumer Control (Report 2), and Precision Trackpad Relative Pointer + 2F
+ *     Smooth V/H Scroll Wheel (Report 4), with dynamic DeviceUsagePairs hotplug
+ *     management so iPadOS never hides the on-screen virtual keyboard when undocked.
  *
- * Adapted from UniXNU/ShengHidInput/NativeHidInput.cpp for 24A446 arm64e
- * IOHIDFamily-2238.120.5 with build-time 207-slot PAC audit and 220-slot
- * IOHIDEventDriver::dispatchEvent edge-tip wrapper (kIOHIDDigitizerEventFromEdgeTip).
+ * Reuses the single ViolinHidInput OSMetaClass subclass (ZERO new PAC vtables in
+ * __DATA_CONST, preserving the 24A446 97-page __DATA_CONST hard ceiling).
  */
 
 #include "OriginalHidDeviceABI.h"
+#include "XringImuHidCore.h"
+#include <mach/mach_time.h>
 #include <IOKit/IOBufferMemoryDescriptor.h>
 #include <IOKit/IOLib.h>
 #include <IOKit/IOPlatformExpert.h>
@@ -51,6 +59,23 @@ volatile uint32_t violin_btn_hid_reports = 0u;
 volatile uint32_t violin_btn_selftest_done = 0u;
 static volatile uint32_t gButtonMask = 0u;
 void violin_buttons_publish(uint8_t mask);
+
+/* Plan E Track E1: Shared Pogo Keyboard / Consumer / Precision Trackpad Pointer state */
+volatile uint32_t violin_pogo_hid_stage = 0u;
+volatile uint32_t violin_pogo_hid_reports = 0u;
+void violin_pogo_publish_keyboard(uint8_t modifiers, const uint8_t keys6[6]);
+void violin_pogo_publish_consumer(uint16_t usage0, uint16_t usage1);
+void violin_pogo_publish_pointer(uint8_t buttons, int16_t dx, int16_t dy, int8_t wheel_v, int8_t wheel_h);
+volatile uint32_t violin_motion_hid_stage = 0u;
+volatile uint32_t violin_motion_hid_reports = 0u;
+volatile uint32_t violin_motion_hid_timesync_attached = 0u;
+OSObject *violin_hid_24a446_vendor_defined_event(uint64_t timeStamp, uint32_t usagePage, uint32_t usage,
+                                                 uint32_t version, uint8_t *data, uint32_t length,
+                                                 uint32_t options);
+void violin_hid_publish_motion(int32_t ax_mg, int32_t ay_mg, int32_t az_mg,
+                               int32_t gx_ddps, int32_t gy_ddps, int32_t gz_ddps,
+                               int32_t tilt_x_ddeg, int32_t tilt_y_ddeg, int32_t tilt_z_ddeg);
+void violin_pogo_set_docked(bool docked);
 } // extern "C"
 
 #define VIOLIN_TOUCH_FINGERS 10
@@ -85,6 +110,96 @@ static const unsigned char kButtonsDescriptor[] = {
     0x75,0x08,0x95,0x06,0x81,0x00,0xc0
 };
 
+/* Plan E Track E1 Pogo Keyboard + Consumer Control + Relative Pointer/Scroll descriptor:
+ *   1. Consumer Control (0x0C/0x01, Report ID 2, 5 bytes: ID + 2 x uint16 usages 0..0x03FF)
+ *      placed FIRST so default PrimaryUsagePage=0x0C / PrimaryUsage=0x01.
+ *   2. Mouse / Pointer (0x01/0x02, Report ID 4, 8 bytes: ID + 5 buttons + int16 dx +
+ *      int16 dy + int8 vertical Wheel 0x38 + int8 horizontal AC Pan 0x0C/0x0238).
+ *   3. Keyboard (0x01/0x06, Report ID 1, 9 bytes: ID + 8 modifiers E0..E7 + reserved +
+ *      6KRO key array 0x00..0xFF). Excluded from DeviceUsagePairs while undocked! */
+static const unsigned char kPogoDescriptor[] = {
+    /* Collection 1: Consumer Control (0x0C / 0x01), Report ID 2 (5 bytes) */
+    0x05, 0x0c,             /* Usage Page (Consumer) */
+    0x09, 0x01,             /* Usage (Consumer Control) */
+    0xa1, 0x01,             /* Collection (Application) */
+    0x85, 0x02,             /*   Report ID (2) */
+    0x19, 0x00,             /*   Usage Minimum (0x0000) */
+    0x2a, 0xff, 0x03,       /*   Usage Maximum (0x03FF) */
+    0x15, 0x00,             /*   Logical Minimum (0) */
+    0x26, 0xff, 0x03,       /*   Logical Maximum (1023) */
+    0x75, 0x10,             /*   Report Size (16) */
+    0x95, 0x02,             /*   Report Count (2) */
+    0x81, 0x00,             /*   Input (Data, Array, Absolute) */
+    0xc0,                   /* End Collection */
+
+    /* Collection 2: Mouse / Pointer (0x01 / 0x02), Report ID 4 (8 bytes) */
+    0x05, 0x01,             /* Usage Page (Generic Desktop) */
+    0x09, 0x02,             /* Usage (Mouse) */
+    0xa1, 0x01,             /* Collection (Application) */
+    0x85, 0x04,             /*   Report ID (4) */
+    0x09, 0x01,             /*   Usage (Pointer) */
+    0xa1, 0x00,             /*   Collection (Physical) */
+    0x05, 0x09,             /*     Usage Page (Button) */
+    0x19, 0x01,             /*     Usage Minimum (Button 1) */
+    0x29, 0x05,             /*     Usage Maximum (Button 5) */
+    0x15, 0x00,             /*     Logical Minimum (0) */
+    0x25, 0x01,             /*     Logical Maximum (1) */
+    0x75, 0x01,             /*     Report Size (1) */
+    0x95, 0x05,             /*     Report Count (5) */
+    0x81, 0x02,             /*     Input (Data, Variable, Absolute) */
+    0x75, 0x03,             /*     Report Size (3) */
+    0x95, 0x01,             /*     Report Count (1) */
+    0x81, 0x03,             /*     Input (Constant) */
+    0x05, 0x01,             /*     Usage Page (Generic Desktop) */
+    0x09, 0x30,             /*     Usage (X) */
+    0x09, 0x31,             /*     Usage (Y) */
+    0x16, 0x01, 0x80,       /*     Logical Minimum (-32767) */
+    0x26, 0xff, 0x7f,       /*     Logical Maximum (32767) */
+    0x75, 0x10,             /*     Report Size (16) */
+    0x95, 0x02,             /*     Report Count (2) */
+    0x81, 0x06,             /*     Input (Data, Variable, Relative) */
+    0x09, 0x38,             /*     Usage (Wheel) */
+    0x15, 0x81,             /*     Logical Minimum (-127) */
+    0x25, 0x7f,             /*     Logical Maximum (127) */
+    0x75, 0x08,             /*     Report Size (8) */
+    0x95, 0x01,             /*     Report Count (1) */
+    0x81, 0x06,             /*     Input (Data, Variable, Relative) */
+    0x05, 0x0c,             /*     Usage Page (Consumer) */
+    0x0a, 0x38, 0x02,       /*     Usage (AC Pan 0x0238) */
+    0x15, 0x81,             /*     Logical Minimum (-127) */
+    0x25, 0x7f,             /*     Logical Maximum (127) */
+    0x75, 0x08,             /*     Report Size (8) */
+    0x95, 0x01,             /*     Report Count (1) */
+    0x81, 0x06,             /*     Input (Data, Variable, Relative) */
+    0xc0,                   /*   End Collection (Physical) */
+    0xc0,                   /* End Collection (Application) */
+
+    /* Collection 3: Keyboard (0x01 / 0x06), Report ID 1 (9 bytes) */
+    0x05, 0x01,             /* Usage Page (Generic Desktop) */
+    0x09, 0x06,             /* Usage (Keyboard) */
+    0xa1, 0x01,             /* Collection (Application) */
+    0x85, 0x01,             /*   Report ID (1) */
+    0x05, 0x07,             /*   Usage Page (Keyboard/Keypad) */
+    0x19, 0xe0,             /*   Usage Minimum (Left Control 0xE0) */
+    0x29, 0xe7,             /*   Usage Maximum (Right GUI 0xE7) */
+    0x15, 0x00,             /*   Logical Minimum (0) */
+    0x25, 0x01,             /*   Logical Maximum (1) */
+    0x75, 0x01,             /*   Report Size (1) */
+    0x95, 0x08,             /*   Report Count (8) */
+    0x81, 0x02,             /*   Input (Data, Variable, Absolute) */
+    0x75, 0x08,             /*   Report Size (8) */
+    0x95, 0x01,             /*   Report Count (1) */
+    0x81, 0x03,             /*   Input (Constant) */
+    0x19, 0x00,             /*   Usage Minimum (0x00) */
+    0x2a, 0xff, 0x00,       /*   Usage Maximum (0x00FF) */
+    0x15, 0x00,             /*   Logical Minimum (0) */
+    0x26, 0xff, 0x00,       /*   Logical Maximum (255) */
+    0x75, 0x08,             /*   Report Size (8) */
+    0x95, 0x06,             /*   Report Count (6) */
+    0x81, 0x00,             /*   Input (Data, Array, Absolute) */
+    0xc0                    /* End Collection */
+};
+
 #define VIOLIN_FINGER_DESC \
     0x09,0x22,0xa1,0x02, 0x09,0x42,0x15,0x00,0x25,0x01,0x75,0x01,0x95,0x01,0x81,0x02, \
     0x09,0x47,0x81,0x02, 0x75,0x06,0x95,0x01,0x81,0x03, \
@@ -99,17 +214,177 @@ static const unsigned char kTouchDescriptor[] = {
     0x09,0x54,0x75,0x08,0x95,0x01,0x15,0x00,0x26,0xff,0x00,0x81,0x02,0xc0
 };
 
+namespace violin_pogo_queue {
+
+enum EvtKind : uint8_t {
+    kEvtSetDocked = 1u,
+    kEvtKeyboard  = 2u,
+    kEvtConsumer  = 3u,
+    kEvtPointer   = 4u,
+};
+
+struct QueuedEvent {
+    uint8_t kind;
+    uint8_t len;
+    bool docked;
+    unsigned char bytes[9];
+};
+
+static constexpr uint32_t kQueueCap = 64u;
+static volatile uint32_t gLock = 0u;
+static QueuedEvent gRing[kQueueCap] = {};
+static uint32_t gHead = 0u;
+static uint32_t gTail = 0u;
+static uint32_t gCount = 0u;
+
+static inline void lockAcquire()
+{
+    while (__atomic_exchange_n(&gLock, 1u, __ATOMIC_ACQUIRE) != 0u) {
+        __asm__ volatile("yield" ::: "memory");
+    }
+}
+
+static inline void lockRelease()
+{
+    __atomic_store_n(&gLock, 0u, __ATOMIC_RELEASE);
+}
+
+static inline int16_t clampS16(int32_t v)
+{
+    if (v > 32767) return 32767;
+    if (v < -32767) return -32767;
+    return static_cast<int16_t>(v);
+}
+
+static inline int8_t clampS8(int32_t v)
+{
+    if (v > 127) return 127;
+    if (v < -127) return -127;
+    return static_cast<int8_t>(v);
+}
+
+static inline int16_t rdS16LE(const unsigned char *p)
+{
+    uint16_t u = static_cast<uint16_t>(static_cast<uint16_t>(p[0]) |
+                                       static_cast<uint16_t>(static_cast<uint16_t>(p[1]) << 8u));
+    return (u <= 0x7FFFu) ? static_cast<int16_t>(u)
+                          : static_cast<int16_t>(-static_cast<int32_t>(static_cast<uint16_t>(~u)) - 1);
+}
+
+static void pushEvent(const QueuedEvent &ev)
+{
+    lockAcquire();
+    if (gCount >= kQueueCap) {
+        /* Coalesce consecutive relative pointer moves with identical button mask if full */
+        uint32_t lastIdx = (gTail + kQueueCap - 1u) % kQueueCap;
+        QueuedEvent &last = gRing[lastIdx];
+        if (ev.kind == kEvtPointer && last.kind == kEvtPointer && last.bytes[1] == ev.bytes[1]) {
+            int16_t dx = clampS16(static_cast<int32_t>(rdS16LE(&last.bytes[2])) +
+                                  static_cast<int32_t>(rdS16LE(&ev.bytes[2])));
+            int16_t dy = clampS16(static_cast<int32_t>(rdS16LE(&last.bytes[4])) +
+                                  static_cast<int32_t>(rdS16LE(&ev.bytes[4])));
+            int8_t wv = clampS8(static_cast<int32_t>(static_cast<int8_t>(last.bytes[6])) +
+                                static_cast<int32_t>(static_cast<int8_t>(ev.bytes[6])));
+            int8_t wh = clampS8(static_cast<int32_t>(static_cast<int8_t>(last.bytes[7])) +
+                                static_cast<int32_t>(static_cast<int8_t>(ev.bytes[7])));
+            uint16_t udx = static_cast<uint16_t>(dx);
+            uint16_t udy = static_cast<uint16_t>(dy);
+            last.bytes[2] = static_cast<unsigned char>(udx & 0xFFu);
+            last.bytes[3] = static_cast<unsigned char>((udx >> 8u) & 0xFFu);
+            last.bytes[4] = static_cast<unsigned char>(udy & 0xFFu);
+            last.bytes[5] = static_cast<unsigned char>((udy >> 8u) & 0xFFu);
+            last.bytes[6] = static_cast<unsigned char>(static_cast<uint8_t>(wv));
+            last.bytes[7] = static_cast<unsigned char>(static_cast<uint8_t>(wh));
+            lockRelease();
+            return;
+        }
+        /* Otherwise drop oldest entry so critical release / undock edges always succeed */
+        gHead = (gHead + 1u) % kQueueCap;
+        gCount--;
+    }
+    gRing[gTail] = ev;
+    gTail = (gTail + 1u) % kQueueCap;
+    gCount++;
+    lockRelease();
+}
+
+static bool popEvent(QueuedEvent *out)
+{
+    bool ok = false;
+    lockAcquire();
+    if (gCount > 0u) {
+        *out = gRing[gHead];
+        gHead = (gHead + 1u) % kQueueCap;
+        gCount--;
+        ok = true;
+    }
+    lockRelease();
+    return ok;
+}
+
+} // namespace violin_pogo_queue
+
+namespace violin_motion_state {
+
+struct Snapshot {
+    int32_t ax_mg;
+    int32_t ay_mg;
+    int32_t az_mg;
+    int32_t gx_ddps;
+    int32_t gy_ddps;
+    int32_t gz_ddps;
+    int32_t tilt_x_ddeg;
+    int32_t tilt_y_ddeg;
+    int32_t tilt_z_ddeg;
+};
+
+static volatile uint32_t gSeq = 0u;
+static volatile uint32_t gActive = 0u;
+static Snapshot gLatest = { 0, -1000, 0, 0, 0, 0, 0, -900, 0 };
+
+static void publish(const Snapshot &s)
+{
+    uint32_t seq = __atomic_load_n(&gSeq, __ATOMIC_RELAXED);
+    __atomic_store_n(&gSeq, seq + 1u, __ATOMIC_RELEASE);
+    __asm__ volatile("dmb ish" ::: "memory");
+    gLatest = s;
+    __asm__ volatile("dmb ish" ::: "memory");
+    __atomic_store_n(&gSeq, seq + 2u, __ATOMIC_RELEASE);
+    __atomic_store_n(&gActive, 1u, __ATOMIC_RELEASE);
+}
+
+static bool readLatest(Snapshot &out, uint32_t &seqOut)
+{
+    for (unsigned tries = 0u; tries < 4u; ++tries) {
+        uint32_t s0 = __atomic_load_n(&gSeq, __ATOMIC_ACQUIRE);
+        if (s0 & 1u) continue;
+        __asm__ volatile("dmb ish" ::: "memory");
+        Snapshot snap = gLatest;
+        __asm__ volatile("dmb ish" ::: "memory");
+        uint32_t s1 = __atomic_load_n(&gSeq, __ATOMIC_ACQUIRE);
+        if (s0 == s1) {
+            out = snap;
+            seqOut = s0;
+            return true;
+        }
+    }
+    return false;
+}
+
+} // namespace violin_motion_state
+
 namespace violin_edge {
 
-enum { kSlots = 256, kDispatch = 198, kGetType = 18, kGetInteger = 23, kSetInteger = 24, kGetFixed = 25, kContacts = 256 };
-enum : uint32_t { kDigitizer = 11, kX = 0xB0000, kY = 0xB0001, kIndex = 0xB0005, kMask = 0xB0007, kTouch = 0xB0009, kMaskTouch = 2, kFromEdgeTip = 0x800 };
-enum : uint16_t { kDivDispatch = 0x1134, kDivGetType = 0x8758, kDivGetInteger = 0x02c5, kDivSetInteger = 0x130e, kDivGetFixed = 0xf637, kVptrDiscriminator = 0xcda1 };
+enum { kSlots = 256, kDispatch = 198, kAppendChild = 15, kGetTimeStamp = 16, kGetType = 18, kGetInteger = 23, kSetInteger = 24, kGetFixed = 25, kContacts = 256 };
+enum : uint32_t { kOrientation = 10, kDigitizer = 11, kAccelerometer = 13, kGyro = 20, kX = 0xB0000, kY = 0xB0001, kIndex = 0xB0005, kMask = 0xB0007, kTouch = 0xB0009, kMaskTouch = 2, kFromEdgeTip = 0x800 };
+enum : uint16_t { kDivDispatch = 0x1134, kDivAppendChild = 0x2c9e, kDivGetTimeStamp = 0xf7f8, kDivGetType = 0x8758, kDivGetInteger = 0x02c5, kDivSetInteger = 0x130e, kDivGetFixed = 0xf637, kVptrDiscriminator = 0xcda1 };
 
 /* 48 panel pixels on 3200 x 2136 (violin) in IOFixed 0..65536 coordinates */
 static constexpr int32_t kEdgeX = 48 * 65536 / 3200;
 static constexpr int32_t kEdgeY = 48 * 65536 / 2136;
 
 static void (*originalDispatch)(IOService *, OSObject *, IOOptionBits) = nullptr;
+static void **patchedVtable = nullptr;
 static bool fromEdge[kContacts] = {};
 
 static void **vtableOf(void *object)
@@ -158,21 +433,37 @@ static bool mark(void *child)
 
 static void dispatch(IOService *self, OSObject *event, IOOptionBits options)
 {
-    if (event && call<uint32_t, IOOptionBits>(event, kGetType, kDivGetType, 0) == kDigitizer) {
-        OSArray *children = *reinterpret_cast<OSArray **>(reinterpret_cast<uint8_t *>(event) + 24);
-        if (children && OSDynamicCast(OSArray, children) && children->getCount()) {
-            bool any = false;
-            for (unsigned i = 0; i < children->getCount(); ++i) {
-                OSObject *child = children->getObject(i);
-                if (child && child->metaCast("IOHIDEvent")) any |= mark(child);
-                else violin_hid_edge_stats[3] = violin_hid_edge_stats[3] + 1u;
+    if (event) {
+        const uint32_t evType = call<uint32_t, IOOptionBits>(event, kGetType, kDivGetType, 0);
+        if (evType == kDigitizer) {
+            OSArray *children = *reinterpret_cast<OSArray **>(reinterpret_cast<uint8_t *>(event) + 24);
+            if (children && OSDynamicCast(OSArray, children) && children->getCount()) {
+                bool any = false;
+                for (unsigned i = 0; i < children->getCount(); ++i) {
+                    OSObject *child = children->getObject(i);
+                    if (child && child->metaCast("IOHIDEvent")) any |= mark(child);
+                    else violin_hid_edge_stats[3] = violin_hid_edge_stats[3] + 1u;
+                }
+                if (any) {
+                    const uint32_t mask = static_cast<uint32_t>(call<int32_t, uint32_t, IOOptionBits>(event, kGetInteger, kDivGetInteger, kMask, 0));
+                    call<void, uint32_t, int32_t, IOOptionBits>(event, kSetInteger, kDivSetInteger, kMask, static_cast<int32_t>(mask | kFromEdgeTip), 0);
+                }
+            } else if (!children) {
+                mark(event);
             }
-            if (any) {
-                const uint32_t mask = static_cast<uint32_t>(call<int32_t, uint32_t, IOOptionBits>(event, kGetInteger, kDivGetInteger, kMask, 0));
-                call<void, uint32_t, int32_t, IOOptionBits>(event, kSetInteger, kDivSetInteger, kMask, static_cast<int32_t>(mask | kFromEdgeTip), 0);
+        } else if (xring_imu_hid_event_needs_timesync(evType)) {
+            uint64_t ts = call<uint64_t>(event, kGetTimeStamp, kDivGetTimeStamp);
+            if (ts == 0u) ts = mach_absolute_time();
+            uint8_t tsPayload[XRING_HID_TIMESYNC_PAYLOAD_BYTES];
+            (void)xring_imu_hid_encode_timesync_payload(tsPayload, ts);
+            OSObject *tsChild = violin_hid_24a446_vendor_defined_event(
+                ts, XRING_HID_PAGE_APPLE_VENDOR_SENSOR, XRING_HID_USAGE_APPLE_TIMESYNC_TS,
+                0u, tsPayload, XRING_HID_TIMESYNC_PAYLOAD_BYTES, 0u);
+            if (tsChild) {
+                call<void, OSObject *>(event, kAppendChild, kDivAppendChild, tsChild);
+                tsChild->release();
+                __atomic_add_fetch(&violin_motion_hid_timesync_attached, 1u, __ATOMIC_RELAXED);
             }
-        } else if (!children) {
-            mark(event);
         }
     }
     originalDispatch(self, event, options);
@@ -205,7 +496,7 @@ static_assert(kDriverSlots == 220u, "24A446 IOHIDEventDriver slot count");
 
 static void install(IORegistryEntry *driver)
 {
-    if (originalDispatch || !driver) return;
+    if (!driver) return;
     if (kSlotDiversity[kDispatch] != kDivDispatch) return;
     const OSMetaClass *meta = driver->getMetaClass();
     const char *name = meta ? meta->getClassName() : nullptr;
@@ -215,6 +506,15 @@ static void install(IORegistryEntry *driver)
         return;
     }
     void **table = vtableOf(driver);
+    if (patchedVtable && originalDispatch) {
+        if (table != patchedVtable) {
+            __asm__ volatile("dmb ish" ::: "memory");
+            *reinterpret_cast<void **>(driver) = ptrauth_sign_unauthenticated(
+                patchedVtable, ptrauth_key_process_independent_data,
+                ptrauth_blend_discriminator(driver, kVptrDiscriminator));
+        }
+        return;
+    }
     void **copy = static_cast<void **>(IOMalloc(kDriverSlots * sizeof(void *)));
     if (!copy) return;
 
@@ -248,6 +548,7 @@ static void install(IORegistryEntry *driver)
         kprintf("[VIOLIN_HID] edge::install FAIL bad_slot=%u\n", violin_hid_edge_install[2]);
         return;
     }
+    patchedVtable = copy;
     violin_hid_edge_install[0] = 3u;
     __asm__ volatile("dmb ish" ::: "memory");
     *reinterpret_cast<void **>(driver) = ptrauth_sign_unauthenticated(
@@ -262,15 +563,32 @@ static void install(IORegistryEntry *driver)
 class ViolinHidInput : public IOHIDDevice {
     OSDeclareDefaultStructors(ViolinHidInput)
 
+public:
+    enum Role : uint8_t {
+        kRoleTouchScreen    = 0u,
+        kRoleButtons        = 1u,
+        kRolePogoKbdPointer = 2u,
+        kRoleMotionAccel    = 3u,
+        kRoleMotionGyro     = 4u,
+        kRoleMotionOrient   = 5u,
+    };
+
+private:
     IOWorkLoop *inputLoop = nullptr;
     IOTimerEventSource *pollTimer = nullptr;
-    bool buttonOnly = false;
+    IORegistryEntry *cachedEventDriver = nullptr;
+    Role role = kRoleTouchScreen;
     bool eventDriverFound = false;
     bool deferredFlushed = false;
     bool selftestEnabled = false;
+    bool pogoDocked = false;
+    bool pogoKbdActive = false;
+    bool pogoConsumerActive = false;
+    bool pogoButtonsActive = false;
     unsigned selftestStep = 0u;
     uint8_t lastButtonMask = 0u;
     uint32_t lastSeq = 0u;
+    uint32_t lastMotionSeq = 0xFFFFFFFFu;
     int prevIds[VIOLIN_TOUCH_FINGERS] = {-1,-1,-1,-1,-1,-1,-1,-1,-1,-1};
     int prevX[VIOLIN_TOUCH_FINGERS] = {};
     int prevY[VIOLIN_TOUCH_FINGERS] = {};
@@ -302,6 +620,24 @@ class ViolinHidInput : public IOHIDDevice {
         return val;
     }
 
+    static bool appendUsagePair(OSArray *pairs, uint32_t usagePage, uint32_t usage)
+    {
+        if (!pairs) return false;
+        OSDictionary *pair = OSDictionary::withCapacity(2u);
+        OSNumber *up = OSNumber::withNumber(static_cast<unsigned long long>(usagePage), 32u);
+        OSNumber *u = OSNumber::withNumber(static_cast<unsigned long long>(usage), 32u);
+        bool ok = false;
+        if (pair && up && u) {
+            pair->setObject("DeviceUsagePage", up);
+            pair->setObject("DeviceUsage", u);
+            ok = pairs->setObject(pair);
+        }
+        OSSafeReleaseNULL(u);
+        OSSafeReleaseNULL(up);
+        OSSafeReleaseNULL(pair);
+        return ok;
+    }
+
     static void enforceDigitizerProperties(IORegistryEntry *drv)
     {
         if (!drv) return;
@@ -317,18 +653,9 @@ class ViolinHidInput : public IOHIDDevice {
         /* Replace DeviceUsagePairs with pure Digitizer/Touch Screen (0x0D/0x04) so
          * iPadOS 27 backboardd does not classify this event service as a 1/6 keyboard. */
         OSArray *pairs = OSArray::withCapacity(1u);
-        OSDictionary *pair = OSDictionary::withCapacity(2u);
-        OSNumber *up = OSNumber::withNumber(0x0DULL, 32u);
-        OSNumber *u = OSNumber::withNumber(0x04ULL, 32u);
-        if (pairs && pair && up && u) {
-            pair->setObject("DeviceUsagePage", up);
-            pair->setObject("DeviceUsage", u);
-            pairs->setObject(pair);
+        if (pairs && appendUsagePair(pairs, 0x0Du, 0x04u)) {
             drv->setProperty("DeviceUsagePairs", pairs);
         }
-        OSSafeReleaseNULL(u);
-        OSSafeReleaseNULL(up);
-        OSSafeReleaseNULL(pair);
         OSSafeReleaseNULL(pairs);
 
         const uint32_t postPage = readPropU32(drv, "PrimaryUsagePage");
@@ -350,18 +677,9 @@ class ViolinHidInput : public IOHIDDevice {
         /* Pure Consumer Control (0x0C/0x01) — EXCLUDE 0x01/0x06 Keyboard so iPadOS
          * never hides the on-screen virtual keyboard! */
         OSArray *pairs = OSArray::withCapacity(1u);
-        OSDictionary *pair = OSDictionary::withCapacity(2u);
-        OSNumber *up = OSNumber::withNumber(0x0CULL, 32u);
-        OSNumber *u = OSNumber::withNumber(0x01ULL, 32u);
-        if (pairs && pair && up && u) {
-            pair->setObject("DeviceUsagePage", up);
-            pair->setObject("DeviceUsage", u);
-            pairs->setObject(pair);
+        if (pairs && appendUsagePair(pairs, 0x0Cu, 0x01u)) {
             drv->setProperty("DeviceUsagePairs", pairs);
         }
-        OSSafeReleaseNULL(u);
-        OSSafeReleaseNULL(up);
-        OSSafeReleaseNULL(pair);
         OSSafeReleaseNULL(pairs);
 
         const uint32_t postPage = readPropU32(drv, "PrimaryUsagePage");
@@ -370,15 +688,116 @@ class ViolinHidInput : public IOHIDDevice {
                 prePage, preUsage, postPage, postUsage);
     }
 
+    static void applyPogoUsagePairs(IORegistryEntry *entry, bool includeKeyboard)
+    {
+        if (!entry) return;
+        entry->setProperty("PrimaryUsagePage", 0x0CULL, 32u);
+        entry->setProperty("PrimaryUsage", 0x01ULL, 32u);
+        entry->setProperty("Built-In", true);
+
+        OSArray *pairs = OSArray::withCapacity(includeKeyboard ? 3u : 2u);
+        if (pairs) {
+            bool ok = appendUsagePair(pairs, 0x0Cu, 0x01u) &&
+                      appendUsagePair(pairs, 0x01u, 0x02u);
+            if (ok && includeKeyboard) {
+                ok = appendUsagePair(pairs, 0x01u, 0x06u);
+            }
+            if (ok) {
+                entry->setProperty("DeviceUsagePairs", pairs);
+            }
+        }
+        OSSafeReleaseNULL(pairs);
+    }
+
+    void updatePogoDockedProperties(bool docked, const char *reason)
+    {
+        pogoDocked = docked;
+        applyPogoUsagePairs(this, docked);
+        if (cachedEventDriver) {
+            applyPogoUsagePairs(cachedEventDriver, docked);
+        }
+        kprintf("[VIOLIN_POGO_HID] docked=%u kbd_pair=%u (%s)\n",
+                docked ? 1u : 0u, docked ? 1u : 0u, reason ? reason : "update");
+    }
+
+    static bool isMotionRole(Role r)
+    {
+        return (r == kRoleMotionAccel) || (r == kRoleMotionGyro) || (r == kRoleMotionOrient);
+    }
+
+    static void motionUsageForRole(Role r, uint32_t &pageOut, uint32_t &usageOut)
+    {
+        if (r == kRoleMotionAccel) {
+            pageOut  = XRING_HID_PAGE_APPLE_VENDOR;
+            usageOut = XRING_HID_USAGE_APPLE_ACCEL;
+        } else if (r == kRoleMotionGyro) {
+            pageOut  = XRING_HID_PAGE_APPLE_VENDOR;
+            usageOut = XRING_HID_USAGE_APPLE_GYRO;
+        } else {
+            pageOut  = XRING_HID_PAGE_SENSOR;
+            usageOut = XRING_HID_USAGE_SNSR_DEV_ORIENT;
+        }
+    }
+
+    /* Stamp {0xFF00,3} / {0xFF00,9} / {0x20,0x8A} + Built-In=true and strip {0x01,0x06}
+     * so IOHIDEventDriver opens the device without hiding the iPadOS virtual keyboard. */
+    static void enforceMotionProperties(IORegistryEntry *entry, Role r)
+    {
+        if (!entry || !isMotionRole(r)) return;
+        uint32_t page = 0u, usage = 0u;
+        motionUsageForRole(r, page, usage);
+        entry->setProperty("PrimaryUsagePage", static_cast<uint64_t>(page), 32u);
+        entry->setProperty("PrimaryUsage", static_cast<uint64_t>(usage), 32u);
+        entry->setProperty("Built-In", true);
+        if (OSArray *pairs = OSArray::withCapacity(1u)) {
+            if (OSDictionary *pair = OSDictionary::withCapacity(2u)) {
+                if (OSNumber *nPage = OSNumber::withNumber(static_cast<uint64_t>(page), 32u)) {
+                    pair->setObject("DeviceUsagePage", nPage);
+                    nPage->release();
+                }
+                if (OSNumber *nUsage = OSNumber::withNumber(static_cast<uint64_t>(usage), 32u)) {
+                    pair->setObject("DeviceUsage", nUsage);
+                    nUsage->release();
+                }
+                pairs->setObject(pair);
+                pair->release();
+                entry->setProperty("DeviceUsagePairs", pairs);
+            }
+            pairs->release();
+        }
+    }
+
     bool ensureEventDriver()
     {
         if (!eventDriverFound) {
             IORegistryEntry *drv = findEventDriver(this, 4u);
             if (drv) {
                 eventDriverFound = true;
-                if (buttonOnly) {
+                cachedEventDriver = drv;
+                if (role == kRoleButtons) {
                     enforceButtonProperties(drv);
                     violin_btn_hid_stage = 5u;
+                } else if (role == kRolePogoKbdPointer) {
+                    const uint32_t prePage = readPropU32(drv, "PrimaryUsagePage");
+                    const uint32_t preUsage = readPropU32(drv, "PrimaryUsage");
+                    applyPogoUsagePairs(this, pogoDocked);
+                    applyPogoUsagePairs(drv, pogoDocked);
+                    violin_pogo_hid_stage = 5u;
+                    kprintf("[VIOLIN_POGO_HID] drv_usage pre=(0x%x/0x%x) post=(0x%x/0x%x) docked=%u\n",
+                            prePage, preUsage,
+                            readPropU32(drv, "PrimaryUsagePage"),
+                            readPropU32(drv, "PrimaryUsage"),
+                            pogoDocked ? 1u : 0u);
+                } else if (isMotionRole(role)) {
+                    enforceMotionProperties(this, role);
+                    enforceMotionProperties(drv, role);
+                    violin_edge::install(drv);
+                    violin_motion_hid_stage = 5u;
+                    kprintf("[VIOLIN_MOTION_HID] matched role=%u %s page=0x%x usage=0x%x\n",
+                            static_cast<unsigned>(role),
+                            drv->getMetaClass() ? drv->getMetaClass()->getClassName() : "<unknown>",
+                            readPropU32(drv, "PrimaryUsagePage"),
+                            readPropU32(drv, "PrimaryUsage"));
                 } else {
                     violin_hid_driver_found = 1u;
                     enforceDigitizerProperties(drv);
@@ -387,6 +806,87 @@ class ViolinHidInput : public IOHIDDevice {
             }
         }
         return eventDriverFound;
+    }
+
+    IOReturn dispatchRawReport(const unsigned char *bytes, size_t len)
+    {
+        IOBufferMemoryDescriptor *buf = IOBufferMemoryDescriptor::withBytes(bytes, len, kIODirectionNone);
+        IOReturn rc = buf ? handleReport(buf, 0u, 0u) : kIOReturnNoMemory;
+        OSSafeReleaseNULL(buf);
+        uint32_t n = __atomic_add_fetch(&violin_pogo_hid_reports, 1u, __ATOMIC_RELAXED);
+        if (n <= 12u || rc != kIOReturnSuccess) {
+            kprintf("[VIOLIN_POGO_HID] report #%u id=%u len=%u rc=0x%x docked=%u\n",
+                    n, static_cast<unsigned>(bytes[0]), static_cast<unsigned>(len),
+                    static_cast<unsigned>(rc), pogoDocked ? 1u : 0u);
+        }
+        return rc;
+    }
+
+    static void pogoNotify(void *ctx)
+    {
+        auto *self = static_cast<ViolinHidInput *>(ctx);
+        if (self && self->inputLoop) {
+            self->inputLoop->runAction(&ViolinHidInput::pogoAction, self);
+        }
+    }
+
+    static IOReturn pogoAction(OSObject *owner, void *, void *, void *, void *)
+    {
+        auto *self = OSDynamicCast(ViolinHidInput, owner);
+        if (self) self->pogoDrain();
+        return kIOReturnSuccess;
+    }
+
+    void pogoDrain()
+    {
+        if (!ensureEventDriver()) return;
+        violin_pogo_queue::QueuedEvent ev = {};
+        while (violin_pogo_queue::popEvent(&ev)) {
+            if (ev.kind == violin_pogo_queue::kEvtSetDocked) {
+                if (ev.docked) {
+                    if (!pogoDocked) {
+                        updatePogoDockedProperties(true, "set_docked");
+                    }
+                } else {
+                    /* Undock: send all-keys-up, consumer-up & buttons-up before stripping 0x01/0x06 */
+                    if (pogoDocked || pogoKbdActive) {
+                        static const unsigned char kAllKeysUp[9] = { 1u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u };
+                        (void)dispatchRawReport(kAllKeysUp, sizeof(kAllKeysUp));
+                        pogoKbdActive = false;
+                    }
+                    if (pogoConsumerActive) {
+                        static const unsigned char kAllConsUp[5] = { 2u, 0u, 0u, 0u, 0u };
+                        (void)dispatchRawReport(kAllConsUp, sizeof(kAllConsUp));
+                        pogoConsumerActive = false;
+                    }
+                    if (pogoDocked || pogoButtonsActive) {
+                        static const unsigned char kAllBtnsUp[8] = { 4u, 0u, 0u, 0u, 0u, 0u, 0u, 0u };
+                        (void)dispatchRawReport(kAllBtnsUp, sizeof(kAllBtnsUp));
+                        pogoButtonsActive = false;
+                    }
+                    if (pogoDocked) {
+                        updatePogoDockedProperties(false, "undock");
+                    }
+                }
+            } else if (ev.kind == violin_pogo_queue::kEvtKeyboard && ev.len == 9u) {
+                bool anyKey = (ev.bytes[1] != 0u);
+                for (unsigned i = 3u; i < 9u && !anyKey; ++i) {
+                    anyKey = (ev.bytes[i] != 0u);
+                }
+                if (!pogoDocked) {
+                    updatePogoDockedProperties(true, "kbd_report");
+                }
+                pogoKbdActive = anyKey;
+                (void)dispatchRawReport(ev.bytes, 9u);
+            } else if (ev.kind == violin_pogo_queue::kEvtConsumer && ev.len == 5u) {
+                pogoConsumerActive = (ev.bytes[1] != 0u || ev.bytes[2] != 0u ||
+                                      ev.bytes[3] != 0u || ev.bytes[4] != 0u);
+                (void)dispatchRawReport(ev.bytes, 5u);
+            } else if (ev.kind == violin_pogo_queue::kEvtPointer && ev.len == 8u) {
+                pogoButtonsActive = ((ev.bytes[1] & 0x1Fu) != 0u);
+                (void)dispatchRawReport(ev.bytes, 8u);
+            }
+        }
     }
 
     static void buttonsNotify(void *ctx)
@@ -506,6 +1006,52 @@ class ViolinHidInput : public IOHIDDevice {
         }
     }
 
+    static void motionNotify(void *ctx)
+    {
+        auto *self = static_cast<ViolinHidInput *>(ctx);
+        if (self && self->inputLoop) {
+            self->inputLoop->runAction(&ViolinHidInput::motionAction, self);
+        }
+    }
+
+    static IOReturn motionAction(OSObject *owner, void *, void *, void *, void *)
+    {
+        auto *self = OSDynamicCast(ViolinHidInput, owner);
+        if (self) self->motionSend(true);
+        return kIOReturnSuccess;
+    }
+
+    void motionSend(bool force)
+    {
+        if (!isMotionRole(role) || !ensureEventDriver()) return;
+        violin_motion_state::Snapshot snap = {};
+        uint32_t seq = 0u;
+        if (!violin_motion_state::readLatest(snap, seq)) return;
+        if (!force && seq == lastMotionSeq && __atomic_load_n(&violin_motion_state::gActive, __ATOMIC_ACQUIRE) == 0u) {
+            return;
+        }
+        lastMotionSeq = seq;
+        uint8_t report[XRING_HID_MOTION_REPORT_BYTES] = {};
+        int encRc = -1;
+        if (role == kRoleMotionAccel) {
+            encRc = xring_imu_hid_encode_accel_report(report, snap.ax_mg, snap.ay_mg, snap.az_mg);
+        } else if (role == kRoleMotionGyro) {
+            encRc = xring_imu_hid_encode_gyro_report(report, snap.gx_ddps, snap.gy_ddps, snap.gz_ddps);
+        } else if (role == kRoleMotionOrient) {
+            encRc = xring_imu_hid_encode_orient_report(report, snap.tilt_x_ddeg, snap.tilt_y_ddeg, snap.tilt_z_ddeg);
+        }
+        if (encRc != 0) return;
+        IOBufferMemoryDescriptor *buf = IOBufferMemoryDescriptor::withBytes(report, sizeof(report), kIODirectionNone);
+        IOReturn rc = buf ? handleReport(buf, 0u, 0u) : kIOReturnNoMemory;
+        OSSafeReleaseNULL(buf);
+        uint32_t n = __atomic_add_fetch(&violin_motion_hid_reports, 1u, __ATOMIC_RELAXED);
+        if (n <= 12u || rc != kIOReturnSuccess) {
+            kprintf("[VIOLIN_MOTION_HID] report #%u role=%u rc=0x%x ts_attached=%u\n",
+                    n, static_cast<unsigned>(role), static_cast<unsigned>(rc),
+                    __atomic_load_n(&violin_motion_hid_timesync_attached, __ATOMIC_RELAXED));
+        }
+    }
+
     static void tick(OSObject *owner, IOTimerEventSource *src)
     {
         auto *self = OSDynamicCast(ViolinHidInput, owner);
@@ -519,7 +1065,21 @@ class ViolinHidInput : public IOHIDDevice {
             src->setTimeoutMS(500u);
             return;
         }
-        if (self->buttonOnly) {
+        if (self->role == kRolePogoKbdPointer) {
+            self->pogoDrain();
+            src->setTimeoutMS(1000u);
+            return;
+        }
+        if (isMotionRole(self->role)) {
+            if (__atomic_load_n(&violin_motion_state::gActive, __ATOMIC_ACQUIRE) != 0u) {
+                self->motionSend(true);
+                src->setTimeoutMS(200u);
+            } else {
+                src->setTimeoutMS(1000u);
+            }
+            return;
+        }
+        if (self->role == kRoleButtons) {
             if (self->selftestEnabled && violin_btn_selftest_done == 0u) {
                 /* Safe Volume+ / Volume- press-release cycle (never Power!) to verify Consumer HID path in QEMU */
                 static const uint8_t kSeq[4] = { 0x04u, 0x00u, 0x08u, 0x00u };
@@ -555,23 +1115,52 @@ class ViolinHidInput : public IOHIDDevice {
     }
 
 public:
-    void setButtonOnly(bool enable) { buttonOnly = enable; }
+    void setRole(Role r) { role = r; }
+    void setButtonOnly(bool enable) { role = enable ? kRoleButtons : kRoleTouchScreen; }
     void notifyButtons() { buttonsNotify(this); }
+    void notifyPogo() { pogoNotify(this); }
+    void notifyMotion() { motionNotify(this); }
     IOWorkLoop *getWorkLoop() const override { return inputLoop; }
+
     OSString *newTransportString() const override
     {
-        return OSString::withCString(buttonOnly ? "SPMI" : "SPI");
+        if (isMotionRole(role)) return OSString::withCString("SPU");
+        if (role == kRolePogoKbdPointer) return OSString::withCString("I2C");
+        if (role == kRoleButtons) return OSString::withCString("SPMI");
+        return OSString::withCString("SPI");
     }
+
     OSString *newProductString() const override
     {
-        return OSString::withCString(buttonOnly ? "Violin PMIC Buttons" : "Violin NVT-36536 Touch");
+        if (role == kRoleMotionAccel) return OSString::withCString("Violin Motion Accelerometer");
+        if (role == kRoleMotionGyro) return OSString::withCString("Violin Motion Gyrometer");
+        if (role == kRoleMotionOrient) return OSString::withCString("Violin Device Orientation");
+        if (role == kRolePogoKbdPointer) return OSString::withCString("Violin Nanosic Pogo Keyboard");
+        if (role == kRoleButtons) return OSString::withCString("Violin PMIC Buttons");
+        return OSString::withCString("Violin NVT-36536 Touch");
     }
 
     IOReturn newReportDescriptor(IOMemoryDescriptor **out) const override
     {
         if (!out) return kIOReturnBadArgument;
-        if (buttonOnly) {
+        if (role == kRolePogoKbdPointer) {
+            *out = IOBufferMemoryDescriptor::withBytes(kPogoDescriptor, sizeof(kPogoDescriptor), kIODirectionNone);
+            return *out ? kIOReturnSuccess : kIOReturnNoMemory;
+        }
+        if (role == kRoleButtons) {
             *out = IOBufferMemoryDescriptor::withBytes(kButtonsDescriptor, sizeof(kButtonsDescriptor), kIODirectionNone);
+            return *out ? kIOReturnSuccess : kIOReturnNoMemory;
+        }
+        if (role == kRoleMotionAccel) {
+            *out = IOBufferMemoryDescriptor::withBytes(XRING_HID_DESC_MOTION_ACCEL, sizeof(XRING_HID_DESC_MOTION_ACCEL), kIODirectionNone);
+            return *out ? kIOReturnSuccess : kIOReturnNoMemory;
+        }
+        if (role == kRoleMotionGyro) {
+            *out = IOBufferMemoryDescriptor::withBytes(XRING_HID_DESC_MOTION_GYRO, sizeof(XRING_HID_DESC_MOTION_GYRO), kIODirectionNone);
+            return *out ? kIOReturnSuccess : kIOReturnNoMemory;
+        }
+        if (role == kRoleMotionOrient) {
+            *out = IOBufferMemoryDescriptor::withBytes(XRING_HID_DESC_MOTION_ORIENT, sizeof(XRING_HID_DESC_MOTION_ORIENT), kIODirectionNone);
             return *out ? kIOReturnSuccess : kIOReturnNoMemory;
         }
         /* Put Touch Screen (0x0D/0x04) FIRST so IOHIDDevice & IOHIDInterface publish
@@ -590,30 +1179,44 @@ public:
         if (!inputLoop) return false;
         if (!setProperty("HIDDefaultBehavior", true)) return false;
         setProperty("Built-In", true);
-        if (!buttonOnly) {
+        if (role == kRoleTouchScreen) {
             setProperty("DisplayIntegrated", true);
             setProperty("DigitizerCollectionDispatch", true);
             setProperty("ReportInterval", 8333ULL, 32u);
+        } else if (role == kRolePogoKbdPointer) {
+            setProperty("ReportInterval", 4000ULL, 32u);
+        } else if (isMotionRole(role)) {
+            setProperty("ReportInterval", 10000ULL, 32u);
         }
 
         unsigned st = 0u;
-        if (buttonOnly) {
+        if (role == kRoleButtons) {
             selftestEnabled = PE_parse_boot_argn("violin-btn-selftest", &st, sizeof(st)) && st == 1u;
-        } else {
+        } else if (role == kRoleTouchScreen) {
             selftestEnabled = PE_parse_boot_argn("violin-hid-selftest", &st, sizeof(st)) && st == 1u;
         }
 
         if (!IOHIDDevice::start(provider)) return false;
+        if (role == kRolePogoKbdPointer) {
+            /* Exclude 0x01/0x06 while undocked so virtual keyboard stays visible at boot */
+            applyPogoUsagePairs(this, pogoDocked);
+        } else if (isMotionRole(role)) {
+            /* Strip 0x01/0x06 immediately so virtual keyboard is never hidden */
+            enforceMotionProperties(this, role);
+        }
+        const char *tag = isMotionRole(role)            ? "VIOLIN_MOTION_HID"
+                        : (role == kRolePogoKbdPointer) ? "VIOLIN_POGO_HID"
+                        : (role == kRoleButtons)        ? "VIOLIN_BTN_HID"
+                                                        : "VIOLIN_HID";
         kprintf("[%s] dev_usage page=0x%x usage=0x%x\n",
-                buttonOnly ? "VIOLIN_BTN_HID" : "VIOLIN_HID",
-                readPropU32(this, "PrimaryUsagePage"), readPropU32(this, "PrimaryUsage"));
+                tag, readPropU32(this, "PrimaryUsagePage"), readPropU32(this, "PrimaryUsage"));
         pollTimer = IOTimerEventSource::timerEventSource(this, &ViolinHidInput::tick);
         if (!pollTimer || inputLoop->addEventSource(pollTimer) != kIOReturnSuccess) {
             OSSafeReleaseNULL(pollTimer);
             IOHIDDevice::stop(provider);
             return false;
         }
-        if (!buttonOnly) {
+        if (role == kRoleTouchScreen) {
             violin_touch_set_sink(&ViolinHidInput::touchNotify, this);
         }
         pollTimer->setTimeoutMS(500u);
@@ -622,9 +1225,10 @@ public:
 
     void stop(IOService *provider) override
     {
-        if (!buttonOnly) {
+        if (role == kRoleTouchScreen) {
             violin_touch_set_sink(nullptr, nullptr);
         }
+        cachedEventDriver = nullptr;
         if (pollTimer) {
             pollTimer->cancelTimeout();
             if (inputLoop) inputLoop->removeEventSource(pollTimer);
@@ -647,6 +1251,10 @@ void violin_hid_input_static_init(void) __asm__("__GLOBAL__sub_I_ViolinHidInput.
 
 static IOService *gViolinHidDev = nullptr;
 static ViolinHidInput *gViolinBtnHidDev = nullptr;
+static ViolinHidInput *gViolinPogoHidDev = nullptr;
+static ViolinHidInput *gViolinMotionAccelDev = nullptr;
+static ViolinHidInput *gViolinMotionGyroDev = nullptr;
+static ViolinHidInput *gViolinMotionOrientDev = nullptr;
 
 void violin_buttons_publish(uint8_t mask)
 {
@@ -654,6 +1262,78 @@ void violin_buttons_publish(uint8_t mask)
     ViolinHidInput *btn = __atomic_load_n(&gViolinBtnHidDev, __ATOMIC_ACQUIRE);
     if (btn != nullptr) {
         btn->notifyButtons();
+    }
+}
+
+void violin_pogo_set_docked(bool docked)
+{
+    violin_pogo_queue::QueuedEvent ev = {};
+    ev.kind = violin_pogo_queue::kEvtSetDocked;
+    ev.len = 0u;
+    ev.docked = docked;
+    violin_pogo_queue::pushEvent(ev);
+    ViolinHidInput *pogo = __atomic_load_n(&gViolinPogoHidDev, __ATOMIC_ACQUIRE);
+    if (pogo != nullptr) {
+        pogo->notifyPogo();
+    }
+}
+
+void violin_pogo_publish_keyboard(uint8_t modifiers, const uint8_t keys6[6])
+{
+    violin_pogo_queue::QueuedEvent ev = {};
+    ev.kind = violin_pogo_queue::kEvtKeyboard;
+    ev.len = 9u;
+    ev.bytes[0] = 1u;
+    ev.bytes[1] = modifiers;
+    ev.bytes[2] = 0u;
+    if (keys6 != nullptr) {
+        for (unsigned i = 0u; i < 6u; ++i) {
+            ev.bytes[3u + i] = keys6[i];
+        }
+    }
+    violin_pogo_queue::pushEvent(ev);
+    ViolinHidInput *pogo = __atomic_load_n(&gViolinPogoHidDev, __ATOMIC_ACQUIRE);
+    if (pogo != nullptr) {
+        pogo->notifyPogo();
+    }
+}
+
+void violin_pogo_publish_consumer(uint16_t usage0, uint16_t usage1)
+{
+    violin_pogo_queue::QueuedEvent ev = {};
+    ev.kind = violin_pogo_queue::kEvtConsumer;
+    ev.len = 5u;
+    ev.bytes[0] = 2u;
+    ev.bytes[1] = static_cast<unsigned char>(usage0 & 0xFFu);
+    ev.bytes[2] = static_cast<unsigned char>((usage0 >> 8u) & 0xFFu);
+    ev.bytes[3] = static_cast<unsigned char>(usage1 & 0xFFu);
+    ev.bytes[4] = static_cast<unsigned char>((usage1 >> 8u) & 0xFFu);
+    violin_pogo_queue::pushEvent(ev);
+    ViolinHidInput *pogo = __atomic_load_n(&gViolinPogoHidDev, __ATOMIC_ACQUIRE);
+    if (pogo != nullptr) {
+        pogo->notifyPogo();
+    }
+}
+
+void violin_pogo_publish_pointer(uint8_t buttons, int16_t dx, int16_t dy, int8_t wheel_v, int8_t wheel_h)
+{
+    uint16_t udx = static_cast<uint16_t>(dx);
+    uint16_t udy = static_cast<uint16_t>(dy);
+    violin_pogo_queue::QueuedEvent ev = {};
+    ev.kind = violin_pogo_queue::kEvtPointer;
+    ev.len = 8u;
+    ev.bytes[0] = 4u;
+    ev.bytes[1] = static_cast<unsigned char>(buttons & 0x1Fu);
+    ev.bytes[2] = static_cast<unsigned char>(udx & 0xFFu);
+    ev.bytes[3] = static_cast<unsigned char>((udx >> 8u) & 0xFFu);
+    ev.bytes[4] = static_cast<unsigned char>(udy & 0xFFu);
+    ev.bytes[5] = static_cast<unsigned char>((udy >> 8u) & 0xFFu);
+    ev.bytes[6] = static_cast<unsigned char>(static_cast<uint8_t>(wheel_v));
+    ev.bytes[7] = static_cast<unsigned char>(static_cast<uint8_t>(wheel_h));
+    violin_pogo_queue::pushEvent(ev);
+    ViolinHidInput *pogo = __atomic_load_n(&gViolinPogoHidDev, __ATOMIC_ACQUIRE);
+    if (pogo != nullptr) {
+        pogo->notifyPogo();
     }
 }
 
@@ -704,7 +1384,7 @@ void violin_hid_input_init(IOService *nub)
     violin_btn_hid_stage = 1u;
     auto *btnDev = new ViolinHidInput;
     if (btnDev) {
-        btnDev->setButtonOnly(true);
+        btnDev->setRole(ViolinHidInput::kRoleButtons);
         if (btnDev->init() && btnDev->attach(prov) && btnDev->start(prov)) {
             btnDev->registerService();
             __atomic_store_n(&gViolinBtnHidDev, btnDev, __ATOMIC_RELEASE);
@@ -715,6 +1395,75 @@ void violin_hid_input_init(IOService *nub)
             btnDev->detach(prov);
             btnDev->release();
             kprintf("[VIOLIN_BTN_HID] FAIL: buttons attach/start failed\n");
+        }
+    }
+
+    /* Plan E Track E1: Register 3rd Pogo Keyboard/Consumer/Pointer instance (0 extra PAC vtables) */
+    violin_pogo_hid_stage = 1u;
+    auto *pogoDev = new ViolinHidInput;
+    if (pogoDev) {
+        pogoDev->setRole(ViolinHidInput::kRolePogoKbdPointer);
+        if (pogoDev->init() && pogoDev->attach(prov) && pogoDev->start(prov)) {
+            pogoDev->registerService();
+            __atomic_store_n(&gViolinPogoHidDev, pogoDev, __ATOMIC_RELEASE);
+            violin_pogo_hid_stage = 4u;
+            kprintf("[VIOLIN_POGO_HID] PASS: ViolinHidInput pogo registered (%p) on %s\n",
+                    pogoDev, prov->getName() ? prov->getName() : "<nub>");
+        } else {
+            pogoDev->detach(prov);
+            pogoDev->release();
+            kprintf("[VIOLIN_POGO_HID] FAIL: pogo attach/start failed\n");
+        }
+    }
+
+    /* Stage 1 Auto-Rotation: Register 3 Motion HID instances (0 extra PAC vtables) */
+    violin_motion_hid_stage = 1u;
+    struct { ViolinHidInput::Role role; ViolinHidInput **slot; const char *label; } kMotionSpecs[3] = {
+        { ViolinHidInput::kRoleMotionAccel,  &gViolinMotionAccelDev,  "accel"  },
+        { ViolinHidInput::kRoleMotionGyro,   &gViolinMotionGyroDev,   "gyro"   },
+        { ViolinHidInput::kRoleMotionOrient, &gViolinMotionOrientDev, "orient" },
+    };
+    unsigned motionOk = 0u;
+    for (unsigned i = 0u; i < 3u; ++i) {
+        auto *mDev = new ViolinHidInput;
+        if (mDev) {
+            mDev->setRole(kMotionSpecs[i].role);
+            if (mDev->init() && mDev->attach(prov) && mDev->start(prov)) {
+                mDev->registerService();
+                __atomic_store_n(kMotionSpecs[i].slot, mDev, __ATOMIC_RELEASE);
+                ++motionOk;
+                kprintf("[VIOLIN_MOTION_HID] PASS: %s registered (%p) on %s\n",
+                        kMotionSpecs[i].label, mDev, prov->getName() ? prov->getName() : "<nub>");
+            } else {
+                mDev->detach(prov);
+                mDev->release();
+                kprintf("[VIOLIN_MOTION_HID] FAIL: %s attach/start failed\n", kMotionSpecs[i].label);
+            }
+        }
+    }
+    if (motionOk == 3u) {
+        violin_motion_hid_stage = 4u;
+    }
+}
+
+void violin_hid_publish_motion(int32_t ax_mg, int32_t ay_mg, int32_t az_mg,
+                               int32_t gx_ddps, int32_t gy_ddps, int32_t gz_ddps,
+                               int32_t tilt_x_ddeg, int32_t tilt_y_ddeg, int32_t tilt_z_ddeg)
+{
+    violin_motion_state::Snapshot s = {
+        ax_mg, ay_mg, az_mg,
+        gx_ddps, gy_ddps, gz_ddps,
+        tilt_x_ddeg, tilt_y_ddeg, tilt_z_ddeg
+    };
+    violin_motion_state::publish(s);
+    ViolinHidInput *devs[3] = {
+        __atomic_load_n(&gViolinMotionAccelDev, __ATOMIC_ACQUIRE),
+        __atomic_load_n(&gViolinMotionGyroDev, __ATOMIC_ACQUIRE),
+        __atomic_load_n(&gViolinMotionOrientDev, __ATOMIC_ACQUIRE),
+    };
+    for (unsigned i = 0u; i < 3u; ++i) {
+        if (devs[i] != nullptr) {
+            devs[i]->notifyMotion();
         }
     }
 }

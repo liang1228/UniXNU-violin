@@ -1,7 +1,7 @@
 name: package
 
 # Packaging workflow for violin (adapted from UniXNU/examples/device/.github/workflows/package.yml).
-# Replace REPLACE/uefi-violin with the board firmware repository before running on a macOS-26 runner.
+# Replace liang1228/uefi-violin with the board firmware repository before running on a macOS-26 runner.
 
 on:
   workflow_dispatch:
@@ -35,7 +35,7 @@ jobs:
           submodules: recursive
       - uses: actions/checkout@v4
         with:
-          repository: REPLACE/uefi-violin
+          repository: liang1228/uefi-violin
           path: uefi-violin
           submodules: recursive
       - name: tools

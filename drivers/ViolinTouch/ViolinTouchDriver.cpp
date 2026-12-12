@@ -6,7 +6,7 @@
  * Security fence:
  *   - All secure SPI9 clocks, resets, and pinctrl go strictly through ARM FF-A v1.0
  *     direct requests to xsp1 (part_id = 0x8001) and EL3 SMC FID_SPI_MISC_PINCTRL.
- *   - OEM touch firmware blob is linked from build-local /opt/unixnu-out/ only
+ *   - OEM touch firmware blob is linked from build-local ${UNIXNU_OUT_DIR:-./out}/ only
  *     (weak 0-byte fallback when omitted; zero OEM binaries in git).
  */
 
@@ -25,7 +25,7 @@
 extern "C" {
 void kprintf(const char *fmt, ...);
 
-/* Weak OEM firmware symbols overridden by build-local Nvt36536FwBlob.o in /opt/unixnu-out/ */
+/* Weak OEM firmware symbols overridden by build-local Nvt36536FwBlob.o in ${UNIXNU_OUT_DIR:-./out}/ */
 __attribute__((weak)) extern const uint8_t violin_nvt_fw_blob[1] = {0};
 __attribute__((weak)) extern const uint32_t violin_nvt_fw_size = 0u;
 

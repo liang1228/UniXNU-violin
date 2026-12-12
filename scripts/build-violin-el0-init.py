@@ -561,7 +561,7 @@ def main() -> None:
     parser.add_argument("--identifier", type=str, default="org.unixnu.violin.stage5-init", help="CodeDirectory identifier")
     args = parser.parse_args()
 
-    toolchain = Path(os.environ.get("UNIXNU_TOOLCHAIN", "/opt/unixnu-out/toolchain-arm64e"))
+    toolchain = Path(os.environ.get("UNIXNU_TOOLCHAIN", "${UNIXNU_OUT_DIR:-./out}/toolchain-arm64e"))
     clang = toolchain / "llvm/bin/clang"
     ld = toolchain / "CommandLineTools/usr/bin/ld"
     for tool_path in (clang, ld):

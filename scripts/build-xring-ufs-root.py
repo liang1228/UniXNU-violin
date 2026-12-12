@@ -16,10 +16,10 @@ VIOLIN = Path(os.environ.get("UNIXNU_VIOLIN_DIR", str(Path(__file__).resolve().p
 SOURCE_ROOT = VIOLIN.parent
 UNIXNU = Path(os.environ.get("UNIXNU_DIR", str(SOURCE_ROOT / "UniXNU")))
 COMMON = Path(os.environ.get("UNIXNU_COMMON_DIR", str(SOURCE_ROOT / "UniXNU-xring-o1-common")))
-STAGE7J = Path("/opt/unixnu-out/stage7j-qemu-launchd")
-STAGE7H = Path("/opt/unixnu-out/stage7h-apfs")
-IPSW24 = Path("/opt/unixnu-out/ipsw/24A446")
-OUT = Path("/opt/unixnu-out/stage7n-dualboot-d1/obj")
+STAGE7J = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage7j-qemu-launchd"
+STAGE7H = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage7h-apfs"
+IPSW24 = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "ipsw/24A446"
+OUT = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage7n-dualboot-d1/obj"
 
 
 def main():
@@ -66,7 +66,7 @@ def main():
     assert kt.ARCH == "arm64e"
 
     tree = STAGE7J / "tree"
-    toolchain = Path("/opt/unixnu-out/toolchain-arm64e")
+    toolchain = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "toolchain-arm64e"
     clt = toolchain / "CommandLineTools/usr"
     xctc = toolchain / "XcodeDefault.xctoolchain/usr"
     fakeroot = tree / ".cache/fakeroot"

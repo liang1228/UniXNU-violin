@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import os
 """Build the isolated PRJ-067 async-renderer experiment using Stage-9B gates.
 
 The Stage-9B builder and historical artifacts stay intact. Only its generated
@@ -10,7 +11,7 @@ from pathlib import Path
 import sys
 
 HERE = Path(__file__).resolve().parent
-OUT = Path("/opt/unixnu-out/stage9c-prj067/async-policy")
+OUT = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage9c-prj067/async-policy"
 
 def main():
     global OUT

@@ -554,11 +554,11 @@ def patch_and_audit_pac(raw_obj: bytes, orig_divs: list[int], expected_slots: in
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--tree", type=Path, default=Path("/opt/unixnu-out/violin/ipados-27.0.1-24A446/violin/tree"))
-    ap.add_argument("--unixnu", type=Path, default=Path("/mnt/e/workspace/projects/unixnu-violin/source/UniXNU"))
-    ap.add_argument("--kernelcache", type=Path, default=Path("/opt/unixnu-out/ipsw/24A446/kernelcache.decompressed"))
-    ap.add_argument("--out-dir", type=Path, default=Path("/opt/unixnu-out/stage7-legacy-display/native-legacy-display"))
-    ap.add_argument("--probe", type=Path, default=Path("/mnt/e/workspace/projects/unixnu-violin/source/UniXNU-violin/drivers/ViolinGopProbe/ViolinLegacyDisplayProbe.cpp"))
+    ap.add_argument("--tree", type=Path, default=Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "violin/ipados-27.0.1-24A446/violin/tree")
+    ap.add_argument("--unixnu", type=Path, default=Path(os.environ.get("UNIXNU_WORKSPACE", ".")) / "source/UniXNU")
+    ap.add_argument("--kernelcache", type=Path, default=Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "ipsw/24A446/kernelcache.decompressed")
+    ap.add_argument("--out-dir", type=Path, default=Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage7-legacy-display/native-legacy-display")
+    ap.add_argument("--probe", type=Path, default=Path(os.environ.get("UNIXNU_WORKSPACE", ".")) / "source/UniXNU-violin/drivers/ViolinGopProbe/ViolinLegacyDisplayProbe.cpp")
     ap.add_argument("--dpu-flip-gate", action="store_true",
                     help="Generate the board-only guard against CPU writes into DPU-owned buffers")
     ap.add_argument("--collection-slide", type=lambda s: int(s, 0), default=0x1F000000000)

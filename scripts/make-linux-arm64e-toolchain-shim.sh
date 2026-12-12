@@ -5,7 +5,7 @@ set -euo pipefail
 # modifying /opt/unixnu-linux or upstream source/UniXNU.
 
 SRC="${1:-/opt/unixnu-linux}"
-DST="${2:-/opt/unixnu-out/toolchain-arm64e}"
+DST="${2:-${UNIXNU_OUT_DIR:-./out}/toolchain-arm64e}"
 
 rm -rf "$DST"
 mkdir -p "$DST/CommandLineTools/usr/bin"

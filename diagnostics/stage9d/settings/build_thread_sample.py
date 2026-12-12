@@ -1,3 +1,4 @@
+import os
 """Build a temporary Stage-9D main-thread sampler on the parallel-CS baseline."""
 
 import argparse
@@ -19,7 +20,7 @@ parser.add_argument("--watchdog-sec", default=300, type=int)
 parser.add_argument("--output", default=ROOT / "outputs/stage9-gpu-metal/stage9d/settings-thread", type=Path)
 args = parser.parse_args()
 
-baseline = Path("/opt/unixnu-out/stage9d-parallel-cs")
+baseline = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage9d-parallel-cs"
 out = Path("/opt/unixnu-out") / ("stage9d-" + args.output.name)
 out.mkdir(exist_ok=True)
 for name in ("kernel-stage9d.gpuaddon", "trustcache-stage9d.bundle", "kmd"):

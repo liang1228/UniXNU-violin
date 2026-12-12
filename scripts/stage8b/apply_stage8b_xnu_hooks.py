@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import os
 """Idempotently install Stage-8B isolated xnu-work hooks (zero edits to source/UniXNU):
   1. Runs all Stage-8A hooks (spawn_internal.h, kpi_vfs.c, kern_exit.c, kern_sig.c,
      sleh.c, kern_proc.c, task.c) via apply_stage8a_xnu_hooks.
@@ -16,7 +17,7 @@ import importlib.util
 from pathlib import Path
 import re
 
-XNU_WORK = Path("/opt/unixnu-out/stage7j-qemu-launchd/tree/.cache/xnu-work")
+XNU_WORK = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage7j-qemu-launchd/tree/.cache/xnu-work"
 STAGE8A_HOOKS = Path(__file__).resolve().parent.parent / "stage8a" / "apply_stage8a_xnu_hooks.py"
 
 

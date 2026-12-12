@@ -24,20 +24,20 @@ UNIXNU = Path(os.environ.get("UNIXNU_DIR", str(SOURCE_ROOT / "UniXNU")))
 COMMON = Path(os.environ.get("UNIXNU_COMMON_DIR", str(SOURCE_ROOT / "UniXNU-xring-o1-common")))
 UEFI = Path(os.environ.get("UNIXNU_UEFI_DIR", str(SOURCE_ROOT / "uefi-violin")))
 MKBOOTV4 = ARCHIVE_DIR.parent / "stage8a" / "mkbootv4.py"
-UNIQUE_CHIP_ID = os.environ.get("VIOLIN_UNIQUE_CHIP_ID", "0401481180981540")
+UNIQUE_CHIP_ID = os.environ.get("VIOLIN_UNIQUE_CHIP_ID", "<device-serial>")
 
-ORIG_TREE = Path("/opt/unixnu-out/violin/ipados-27.0.1-24A446/violin/tree")
-STAGE7J = Path("/opt/unixnu-out/stage7j-qemu-launchd")
-STAGE7K = Path("/opt/unixnu-out/stage7k-launchd-4g")
-STAGE8B = Path("/opt/unixnu-out/stage8b-mem10g-shngdata")
-STAGE8C = Path("/opt/unixnu-out/stage8c-touch-highhz")
-STAGE8E = Path("/opt/unixnu-out/stage8e-unified")
-STAGE9B = Path("/opt/unixnu-out/stage9-gpu/stage9b2b-xnu-kmd")
-IPSW24 = Path("/opt/unixnu-out/ipsw/24A446")
-ASSETS24 = Path("/opt/unixnu-out/macos26-assets-24A446")
-OUT = Path("/opt/unixnu-out/stage8f-wallpaper-trollstore")
+ORIG_TREE = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "violin/ipados-27.0.1-24A446/violin/tree"
+STAGE7J = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage7j-qemu-launchd"
+STAGE7K = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage7k-launchd-4g"
+STAGE8B = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage8b-mem10g-shngdata"
+STAGE8C = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage8c-touch-highhz"
+STAGE8E = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage8e-unified"
+STAGE9B = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage9-gpu/stage9b2b-xnu-kmd"
+IPSW24 = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "ipsw/24A446"
+ASSETS24 = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "macos26-assets-24A446"
+OUT = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage8f-wallpaper-trollstore"
 
-TOOLCHAIN = Path("/opt/unixnu-out/toolchain-arm64e")
+TOOLCHAIN = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "toolchain-arm64e"
 CLT = TOOLCHAIN / "CommandLineTools/usr"
 XCTC = TOOLCHAIN / "XcodeDefault.xctoolchain/usr"
 
@@ -251,7 +251,7 @@ def main():
     gop_a = STAGE8C / "violin-gop-presenter/libViolinGopPresenter.a"
     touch_a = STAGE8C / "libViolinTouch.a"
     mali_a = STAGE9B / "libXringMaliCsf.a"
-    ufs_a = Path("/opt/unixnu-out/stage6-build/libXringUfs.a")
+    ufs_a = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage6-build/libXringUfs.a"
     for p in (stage8e_a, drv8e_a, disp_a, bl_a, hid_a, gop_a, touch_a, mali_a, ufs_a):
         assert p.is_file(), f"Missing Stage-8E verified driver archive: {p}"
 

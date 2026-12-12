@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
+import os
 """PRJ-067 opt-in render policy, only in generated xnu-work."""
 from pathlib import Path
 import re
 
 ROOT = Path(__file__).resolve().parents[2]
-XNU_WORK = Path("/opt/unixnu-out/stage7j-qemu-launchd/tree/.cache/xnu-work")
+XNU_WORK = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage7j-qemu-launchd/tree/.cache/xnu-work"
 BEGIN = "/* VIOLIN_STAGE9C_RENDER_POLICY_START */"
 END = "/* VIOLIN_STAGE9C_RENDER_POLICY_END */"
 CALL_BEGIN = "/* VIOLIN_STAGE9C_RENDER_ENV_START */"

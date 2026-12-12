@@ -16,7 +16,7 @@ import subprocess
 import sys
 import time
 
-OUT = Path("/opt/unixnu-out/stage9d-mali-metal")
+OUT = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage9d-mali-metal"
 
 
 def parse_cpu_hb(joined: str):
@@ -41,11 +41,11 @@ def run_gate(name: str, kernel_bin: Path, smp: int, ram_arg: str, log_path: Path
         "-global", "virtio-mmio.force-legacy=false",
         "-nographic", "-monitor", "none", "-serial", "stdio",
         "-kernel", str(kernel_bin),
-        "-drive", "if=none,id=d_os,format=raw,readonly=on,file=/opt/unixnu-out/ipsw/24A446/OS.raw.dmg",
+        "-drive", "if=none,id=d_os,format=raw,readonly=on,file=${UNIXNU_OUT_DIR:-./out}/ipsw/24A446/OS.raw.dmg",
         "-device", "virtio-blk-device,drive=d_os",
-        "-drive", "if=none,id=d_sysos,format=raw,readonly=on,file=/opt/unixnu-out/ipsw/24A446/SystemOS.raw.dmg",
+        "-drive", "if=none,id=d_sysos,format=raw,readonly=on,file=${UNIXNU_OUT_DIR:-./out}/ipsw/24A446/SystemOS.raw.dmg",
         "-device", "virtio-blk-device,drive=d_sysos",
-        "-drive", "if=none,id=d_pol,format=raw,readonly=on,file=/opt/unixnu-out/stage7j-qemu-launchd/manifests-24A446.raw",
+        "-drive", "if=none,id=d_pol,format=raw,readonly=on,file=${UNIXNU_OUT_DIR:-./out}/stage7j-qemu-launchd/manifests-24A446.raw",
         "-device", "virtio-blk-device,drive=d_pol",
     ]
     print(f"=== STAGE-9D QEMU GATE {name} (smp={smp}, ram={ram_arg}, {kernel_bin.name}, wait_watchdog={wait_watchdog}) ===", flush=True)

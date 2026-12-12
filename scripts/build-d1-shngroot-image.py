@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import os
 """
 Build Dual-Boot D1 SHNGROOT v2 image for Xiaomi Pad 7S Pro (violin, ipados-27.0.1-24A446).
 
@@ -18,12 +19,12 @@ from pathlib import Path
 MIB = 1 << 20
 CHUNK = 8 * MIB
 
-DEFAULT_OS = Path("/opt/unixnu-out/ipsw/24A446/OS.raw.dmg")
-DEFAULT_SYSOS = Path("/opt/unixnu-out/ipsw/24A446/SystemOS.raw.dmg")
-DEFAULT_OS_VROOT = Path("/opt/unixnu-out/stage7h-apfs/verified-root-24A446-work/verified-root-OS/manifest.bin")
-DEFAULT_SYS_VROOT = Path("/opt/unixnu-out/stage7h-apfs/verified-root-24A446-work/verified-root-SystemOS/manifest.bin")
-DEFAULT_OUT = Path("/opt/unixnu-out/stage7n-dualboot-d1/violin-d1-shngroot-24A446.img")
-DEFAULT_REPORT = Path("/opt/unixnu-out/stage7n-dualboot-d1/violin-d1-shngroot-24A446.json")
+DEFAULT_OS = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "ipsw/24A446/OS.raw.dmg"
+DEFAULT_SYSOS = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "ipsw/24A446/SystemOS.raw.dmg"
+DEFAULT_OS_VROOT = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage7h-apfs/verified-root-24A446-work/verified-root-OS/manifest.bin"
+DEFAULT_SYS_VROOT = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage7h-apfs/verified-root-24A446-work/verified-root-SystemOS/manifest.bin"
+DEFAULT_OUT = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage7n-dualboot-d1/violin-d1-shngroot-24A446.img"
+DEFAULT_REPORT = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage7n-dualboot-d1/violin-d1-shngroot-24A446.json"
 
 
 def align_mib(n: int) -> int:

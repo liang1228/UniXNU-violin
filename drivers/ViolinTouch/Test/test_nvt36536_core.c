@@ -191,7 +191,7 @@ static void test_tracker_bottom_edge_swipe(void)
 
 int main(int argc, char **argv)
 {
-    const char *fw = (argc > 1) ? argv[1] : "/opt/unixnu-out/stage8c-touch/novatek_nt36536_violin_fw_tm00.bin";
+    const char *fw = (argc > 1) ? argv[1] : "${UNIXNU_OUT_DIR:-./out}/stage8c-touch/novatek_nt36536_violin_fw_tm00.bin";
     test_real_fw_and_protocol(fw);
     test_tracker_bottom_edge_swipe();
     printf("PASS: test_nvt36536_core (2/2)\n");

@@ -7,8 +7,8 @@ for Xiaomi Pad 7S Pro (violin / O81A / XRING O1 / ipados-27.0.1-24A446).
 
 Safety & provenance guarantees:
   - Zero edits to source/UniXNU.
-  - OEM touch firmware blob (/opt/unixnu-out/stage8c-touch/novatek_nt36536_violin_fw_tm00.bin)
-    is assembled strictly inside /opt/unixnu-out/stage8c-touch-highhz/obj/ (NEVER in git)
+  - OEM touch firmware blob (${UNIXNU_OUT_DIR:-./out}/stage8c-touch/novatek_nt36536_violin_fw_tm00.bin)
+    is assembled strictly inside ${UNIXNU_OUT_DIR:-./out}/stage8c-touch-highhz/obj/ (NEVER in git)
     and verified against its exact SHA-256 before linking.
   - Preserves all Stage-8B Route A storage, 10 GiB Bank 1 / 8 GiB XNU window,
     kern.maxvnodes=32768, and fenced persistent SHNGDATA warm resume (NO data-reset=1).
@@ -29,18 +29,18 @@ COMMON = Path(os.environ.get("UNIXNU_COMMON_DIR", str(SOURCE_ROOT / "UniXNU-xrin
 UEFI = Path(os.environ.get("UNIXNU_UEFI_DIR", str(SOURCE_ROOT / "uefi-violin")))
 MKBOOTV4 = ARCHIVE_DIR.parent / "stage8a" / "mkbootv4.py"
 
-ORIG_TREE = Path("/opt/unixnu-out/violin/ipados-27.0.1-24A446/violin/tree")
-STAGE7H = Path("/opt/unixnu-out/stage7h-apfs")
-STAGE7J = Path("/opt/unixnu-out/stage7j-qemu-launchd")
-STAGE8B = Path("/opt/unixnu-out/stage8b-mem10g-shngdata")
-IPSW24 = Path("/opt/unixnu-out/ipsw/24A446")
-ASSETS24 = Path("/opt/unixnu-out/macos26-assets-24A446")
-OUT = Path("/opt/unixnu-out/stage8c-touch-highhz")
+ORIG_TREE = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "violin/ipados-27.0.1-24A446/violin/tree"
+STAGE7H = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage7h-apfs"
+STAGE7J = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage7j-qemu-launchd"
+STAGE8B = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage8b-mem10g-shngdata"
+IPSW24 = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "ipsw/24A446"
+ASSETS24 = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "macos26-assets-24A446"
+OUT = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage8c-touch-highhz"
 
-OEM_TOUCH_FW = Path("/opt/unixnu-out/stage8c-touch/novatek_nt36536_violin_fw_tm00.bin")
+OEM_TOUCH_FW = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage8c-touch/novatek_nt36536_violin_fw_tm00.bin"
 OEM_TOUCH_FW_SHA256 = "3effd0693bcd0277940e1b468b98feebffc2e03501d06eb26902d9fd1831185c"
 
-TOOLCHAIN = Path("/opt/unixnu-out/toolchain-arm64e")
+TOOLCHAIN = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "toolchain-arm64e"
 CLT = TOOLCHAIN / "CommandLineTools/usr"
 XCTC = TOOLCHAIN / "XcodeDefault.xctoolchain/usr"
 
@@ -176,7 +176,7 @@ def main():
     #    - libViolinHidInput.late.a (207/207 IOHIDDevice + 220-slot edge-swipe hook)
     #    - libViolinGopPresenter.a
     run(["python3", "-B", VIOLIN / "scripts/build-xring-ufs-root.py"], env=host_env)
-    ufs_root_late_o = Path("/opt/unixnu-out/stage7n-dualboot-d1/obj/XringUfsRoot.late.o")
+    ufs_root_late_o = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage7n-dualboot-d1/obj/XringUfsRoot.late.o"
     assert ufs_root_late_o.is_file()
 
     disp_dir = OUT / "native-legacy-display"
@@ -312,10 +312,10 @@ def main():
 
     extra_archives = " ".join([
         f"-Wl,-force_load,{stage8c_a}",
-        "-Wl,-force_load,/opt/unixnu-out/stage6-build/libXringUfs.a",
+        "-Wl,-force_load,${UNIXNU_OUT_DIR:-./out}/stage6-build/libXringUfs.a",
         f"-Wl,-force_load,{disp_a}",
         f"-Wl,-force_load,{gop_a}",
-        "-Wl,-force_load,/opt/unixnu-out/stage7f-backlight/xring-backlight/libXringBacklight.a",
+        "-Wl,-force_load,${UNIXNU_OUT_DIR:-./out}/stage7f-backlight/xring-backlight/libXringBacklight.a",
         f"-Wl,-force_load,{hid_a}",
         f"-Wl,-force_load,{touch_a}",
     ])

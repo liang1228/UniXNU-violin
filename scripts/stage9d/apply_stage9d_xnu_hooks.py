@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import os
 """Idempotently install Stage-9D isolated xnu-work hooks (zero edits to source/UniXNU):
   1. Chains apply_stage8f_xnu_hooks.py (preserving all Stage-8A..8F fixes: DP, bindfs_vget, AppSync, TrollStore, Wallpaper).
   2. iokit/Kernel/IOUserClient.cpp:
@@ -25,7 +26,7 @@ import importlib.util
 from pathlib import Path
 import re
 
-XNU_WORK = Path("/opt/unixnu-out/stage7j-qemu-launchd/tree/.cache/xnu-work")
+XNU_WORK = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage7j-qemu-launchd/tree/.cache/xnu-work"
 STAGE8F_HOOKS = Path(__file__).resolve().parent.parent / "stage8f" / "apply_stage8f_xnu_hooks.py"
 
 

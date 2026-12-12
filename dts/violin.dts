@@ -20,12 +20,12 @@
      *   - Bank 0: 0x000000000..0x0bfffffff (3 GiB, fragmented by TEEOS/XHEE/ADSP/DPU reservations)
      *   - Bank 1: 0x100000000..0x3ffffffff (12 GiB; only 0x3ffffe000..0x3ffffffff border_prot_mem1 8 KiB reserved)
      *   - Bank 2: 0x800000000..0x83fffffff (1 GiB; upper 0x800e68000..0x83fffffff reserved)
-     * Expose a clean contiguous 2 GiB window from Bank 1 matching payload.dram_size = "0x80000000"
-     * until multi-bank UEFI memory handoff (DarwinBoot) is brought up on violin.
+     * Expose the verified contiguous 11.75 GiB Bank 1 window matching payload.dram_size = "0x2F0000000"
+     * and uefi-violin PcdSystemMemorySize = 0x2F0000000.
      */
     memory@100000000 {
         device_type = "memory";
-        reg = <0x1 0x0 0x0 0x80000000>;
+        reg = <0x1 0x0 0x2 0xF0000000>;
     };
 };
 

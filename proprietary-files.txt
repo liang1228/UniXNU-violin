@@ -1,5 +1,11 @@
-# Required firmware inputs: relative path | source | SHA-256 | consumer
-# Extracted firmware binaries never belong in Git; populate hashes from the target violin firmware package.
-# uefi/dpu_panel_init.bin | REQUIRED_VIOLIN_FIRMWARE_ARCHIVE | REQUIRED_SHA256 | uefi-violin display bring-up
-# wireless/mt6639/wifi_bt.bin | REQUIRED_VIOLIN_VENDOR_IMAGE | REQUIRED_SHA256 | MT6639 PCIe/UART wireless drivers
-# touch/novatek_o81a_fw.bin | REQUIRED_VIOLIN_VENDOR_IMAGE | REQUIRED_SHA256 | O81A Novatek SPI9 touch driver
+# Required board firmware inputs (extracted locally from vendor image; NEVER committed to Git).
+# Format: relative_path | source | bytes | sha256 | consumer
+gpu/mali_csffw.bin | Xiaomi violin HyperOS vendor (OS4.0.6.0.XOTCNXM) | 307200 | 30f1a912a6bc507b1e562e91755aeffd1184a7cb73793dc5b9e24edfbe08b181 | XringMaliCsf / NativeMaliMetal
+touch/novatek_nt36536_violin_fw_tm00.bin | Xiaomi violin HyperOS vendor (OS4.0.6.0.XOTCNXM) | 253952 | 3effd0693bcd0277940e1b468b98feebffc2e03501d06eb26902d9fd1831185c | ViolinTouch (SPI9 NVT-36536)
+wireless/mt6639/WIFI_MT6639_PATCH_MCU_x12_dx3_1_hdr.bin | Xiaomi violin HyperOS vendor (OS4.0.6.0.XOTCNXM) | 379936 | bd87faeb92fffae842f571c6c3ef750a327b1d38f471a62d534b9c1dc7cd2b3c | XringWifi (MT6639 PCIe)
+wireless/mt6639/WIFI_RAM_CODE_MT6639_x12_dx3_1.bin | Xiaomi violin HyperOS vendor (OS4.0.6.0.XOTCNXM) | 1596880 | 1c38695683c77ddf48e7c87090d3ef159772da0afbfc6b1a868c8e4d5c547f0a | XringWifi (MT6639 PCIe)
+wireless/mt6639/BT_RAM_CODE_MT6639_x12_dx3_1_hdr.bin | Xiaomi violin HyperOS vendor (OS4.0.6.0.XOTCNXM) | 740468 | 0c1484edc0949e49ee175d23d8d7df17c4b5352c65fde23c9e2c27c9cb379285 | XringBt (MT6639 UART)
+# Apple OS inputs (obtain legally from official IPSW; never commit to Git):
+# ipsw/24A446/kernelcache.decompressed | iPadOS 27.0.1 (24A446) IPSW | 80035840 | 38e6d9fa5f789b8228f4617ef4c6d2a3fd8ab564abdc9b62920f1db53fc1780a | XnuPrelink
+# ipsw/24A446/043-68950-668.dmg.aea.trustcache | iPadOS 27.0.1 (24A446) IPSW | 85177 | dc3642e0b44bcb3912126b19770cffcf07b9fb40f7196df32d54bb54acc0550a | StaticTrustCache
+# ipsw/24A446/043-69086-713.dmg.aea.trustcache | iPadOS 27.0.1 (24A446) IPSW | 3167 | 34d6186ffd6278b66ac06c9b86961ba3dd195bd120ce2b8278c0f89d48eda7db | SystemTrustCache

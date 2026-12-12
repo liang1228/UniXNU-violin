@@ -1,3 +1,4 @@
+import os
 #!/usr/bin/env python3
 """Bounded boot_b experiment; restore the exact pre-test boot_b afterwards.
 
@@ -36,7 +37,7 @@ def main():
     assert info["SLOT"] == "_a"
     product = live.run_cmd([live.ADB,"-s",live.SERIAL,"shell","getprop","ro.product.device"]).stdout.strip()
     assert product == "violin"
-    backup = Path(r"E:\workspace\scratch\unixnu-prj067") / ("boot_b-before-"+datetime.now().strftime("%Y%m%d-%H%M%S")+".img")
+    backup = Path(os.environ.get("UNIXNU_SCRATCH_DIR", "./scratch")) / ("boot_b-before-"+datetime.now().strftime("%Y%m%d-%H%M%S")+".img")
     r = subprocess.run([live.ADB,"-s",live.SERIAL,"exec-out","su","-c","cat /dev/block/by-name/boot_b"],
                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60, check=True)
     assert len(r.stdout) == 100663296

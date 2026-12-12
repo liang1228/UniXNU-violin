@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import os
 """Idempotently install Stage-8A isolated xnu-work hooks (zero edits to source/UniXNU):
   1. bsd/kern/kern_exec.c: post-Data-mount violin_boot_policy_apply() (gated by violin-policy=1)
      ensuring usermanagerd/keybags skeleton dirs exist, writing
@@ -16,7 +17,7 @@
 from pathlib import Path
 import re
 
-XNU_WORK = Path("/opt/unixnu-out/stage7j-qemu-launchd/tree/.cache/xnu-work")
+XNU_WORK = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage7j-qemu-launchd/tree/.cache/xnu-work"
 
 
 def patch_kern_exec(xnu_work: Path) -> bool:

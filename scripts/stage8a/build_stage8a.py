@@ -15,8 +15,8 @@ for Xiaomi Pad 7S Pro (violin / O81A / XRING O1 / ipados-27.0.1-24A446):
   5. Links, runs 2-pass 28-kext MH_FILESET prelink (0 extra stubs), aligns cpusubtype,
      and FIPS HMAC seals -> kernel-stage8a-28-sealed.macho.
   6. Generates BOTH:
-     - QEMU 4 GiB Gate image: /opt/unixnu-out/stage8a-data-springboard/violin-uefi-stage8a-qemu-4g.bin
-     - Live 6 GiB boot_b image: /opt/unixnu-out/stage8a-data-springboard/violin-stage8a-live-6g-boot_b.img
+     - QEMU 4 GiB Gate image: ${UNIXNU_OUT_DIR:-./out}/stage8a-data-springboard/violin-uefi-stage8a-qemu-4g.bin
+     - Live 6 GiB boot_b image: ${UNIXNU_OUT_DIR:-./out}/stage8a-data-springboard/violin-stage8a-live-6g-boot_b.img
        with /chosen/display-scale=2, /product (iPad17,3 pad/sRGB), /buttons (home-button-type=2),
        NO -v (pure graphics mode + 100% ramoops), 16 GiB Data seed + data-reset=1 +
        violin-policy=1 + violin-lite=1 + xring-backlight=1 + violin_stage5_watchdog=240.
@@ -40,15 +40,15 @@ UEFI = Path(os.environ.get("UNIXNU_UEFI_DIR", str(SOURCE_ROOT / "uefi-violin")))
 MKBOOTV4 = ARCHIVE_DIR / "mkbootv4.py"
 UNIQUE_CHIP_ID = os.environ.get("VIOLIN_UNIQUE_CHIP_ID", "0000000000000000")
 
-ORIG_TREE = Path("/opt/unixnu-out/violin/ipados-27.0.1-24A446/violin/tree")
-STAGE7H = Path("/opt/unixnu-out/stage7h-apfs")
-STAGE7J = Path("/opt/unixnu-out/stage7j-qemu-launchd")
-STAGE7K = Path("/opt/unixnu-out/stage7k-launchd-4g")
-IPSW24 = Path("/opt/unixnu-out/ipsw/24A446")
-ASSETS24 = Path("/opt/unixnu-out/macos26-assets-24A446")
-OUT = Path("/opt/unixnu-out/stage8a-data-springboard")
+ORIG_TREE = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "violin/ipados-27.0.1-24A446/violin/tree"
+STAGE7H = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage7h-apfs"
+STAGE7J = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage7j-qemu-launchd"
+STAGE7K = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage7k-launchd-4g"
+IPSW24 = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "ipsw/24A446"
+ASSETS24 = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "macos26-assets-24A446"
+OUT = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage8a-data-springboard"
 
-TOOLCHAIN = Path("/opt/unixnu-out/toolchain-arm64e")
+TOOLCHAIN = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "toolchain-arm64e"
 CLT = TOOLCHAIN / "CommandLineTools/usr"
 XCTC = TOOLCHAIN / "XcodeDefault.xctoolchain/usr"
 
@@ -185,7 +185,7 @@ def main():
 
     # 2. Rebuild & PAC-audit XringUfsRoot.late.o (190/190) + libNativeLegacyDisplay.late.a (379/379, DEFAULT_SURFACE=1)
     run(["python3", "-B", VIOLIN / "scripts/build-xring-ufs-root.py"], env=host_env)
-    ufs_root_late_o = Path("/opt/unixnu-out/stage7n-dualboot-d1/obj/XringUfsRoot.late.o")
+    ufs_root_late_o = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage7n-dualboot-d1/obj/XringUfsRoot.late.o"
     assert ufs_root_late_o.is_file()
 
     disp_dir = OUT / "native-legacy-display"
@@ -273,10 +273,10 @@ def main():
 
     extra_archives = " ".join([
         f"-Wl,-force_load,{stage8a_a}",
-        "-Wl,-force_load,/opt/unixnu-out/stage6-build/libXringUfs.a",
+        "-Wl,-force_load,${UNIXNU_OUT_DIR:-./out}/stage6-build/libXringUfs.a",
         f"-Wl,-force_load,{disp_a}",
         f"-Wl,-force_load,{gop_a}",
-        "-Wl,-force_load,/opt/unixnu-out/stage7f-backlight/xring-backlight/libXringBacklight.a",
+        "-Wl,-force_load,${UNIXNU_OUT_DIR:-./out}/stage7f-backlight/xring-backlight/libXringBacklight.a",
     ])
     xnu_env = dict(env)
     xnu_env.update({

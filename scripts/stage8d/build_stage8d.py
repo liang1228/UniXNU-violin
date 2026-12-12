@@ -39,22 +39,22 @@ UNIXNU = Path(os.environ.get("UNIXNU_DIR", str(SOURCE_ROOT / "UniXNU")))
 COMMON = Path(os.environ.get("UNIXNU_COMMON_DIR", str(SOURCE_ROOT / "UniXNU-xring-o1-common")))
 UEFI = Path(os.environ.get("UNIXNU_UEFI_DIR", str(SOURCE_ROOT / "uefi-violin")))
 MKBOOTV4 = ARCHIVE_DIR.parent / "stage8a" / "mkbootv4.py"
-UNIQUE_CHIP_ID = os.environ.get("VIOLIN_UNIQUE_CHIP_ID", "0401481180981540")
+UNIQUE_CHIP_ID = os.environ.get("VIOLIN_UNIQUE_CHIP_ID", "<device-serial>")
 
-ORIG_TREE = Path("/opt/unixnu-out/violin/ipados-27.0.1-24A446/violin/tree")
-STAGE7H = Path("/opt/unixnu-out/stage7h-apfs")
-STAGE7J = Path("/opt/unixnu-out/stage7j-qemu-launchd")
-STAGE8B = Path("/opt/unixnu-out/stage8b-mem10g-shngdata")
-STAGE8C = Path("/opt/unixnu-out/stage8c-touch-highhz")
-STAGE9B = Path("/opt/unixnu-out/stage9-gpu/stage9b2b-xnu-kmd")
-IPSW24 = Path("/opt/unixnu-out/ipsw/24A446")
-ASSETS24 = Path("/opt/unixnu-out/macos26-assets-24A446")
-OUT = Path("/opt/unixnu-out/stage8d-drivers-apps")
+ORIG_TREE = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "violin/ipados-27.0.1-24A446/violin/tree"
+STAGE7H = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage7h-apfs"
+STAGE7J = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage7j-qemu-launchd"
+STAGE8B = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage8b-mem10g-shngdata"
+STAGE8C = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage8c-touch-highhz"
+STAGE9B = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage9-gpu/stage9b2b-xnu-kmd"
+IPSW24 = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "ipsw/24A446"
+ASSETS24 = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "macos26-assets-24A446"
+OUT = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage8d-drivers-apps"
 
-OEM_TOUCH_FW = Path("/opt/unixnu-out/stage8c-touch/novatek_nt36536_violin_fw_tm00.bin")
+OEM_TOUCH_FW = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage8c-touch/novatek_nt36536_violin_fw_tm00.bin"
 OEM_MALI_FW_BYTES = 307200
 
-TOOLCHAIN = Path("/opt/unixnu-out/toolchain-arm64e")
+TOOLCHAIN = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "toolchain-arm64e"
 CLT = TOOLCHAIN / "CommandLineTools/usr"
 XCTC = TOOLCHAIN / "XcodeDefault.xctoolchain/usr"
 
@@ -288,7 +288,7 @@ def main():
         assert hid_a.is_file()
 
         # Reuse unchanged verified Stage-8C/9B archives
-        ufs_root_late_o = Path("/opt/unixnu-out/stage7n-dualboot-d1/obj/XringUfsRoot.late.o")
+        ufs_root_late_o = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage7n-dualboot-d1/obj/XringUfsRoot.late.o"
         disp_a = STAGE8C / "native-legacy-display/libNativeLegacyDisplay.late.a"
         gop_a = STAGE8C / "violin-gop-presenter/libViolinGopPresenter.a"
         touch_a = STAGE8C / "libViolinTouch.a"
@@ -402,7 +402,7 @@ def main():
 
         extra_archives = " ".join([
             f"-Wl,-force_load,{stage8d_a}",
-            "-Wl,-force_load,/opt/unixnu-out/stage6-build/libXringUfs.a",
+            "-Wl,-force_load,${UNIXNU_OUT_DIR:-./out}/stage6-build/libXringUfs.a",
             f"-Wl,-force_load,{disp_a}",
             f"-Wl,-force_load,{gop_a}",
             f"-Wl,-force_load,{bl_a}",

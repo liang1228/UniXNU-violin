@@ -3,7 +3,7 @@
 natively on WSL Linux using our host-built mesa_clc/vtn_bindgen2/panfrost_compile tools
 and the native Darwin IOKit KMD backend (pan_kmod_darwin.c).
 
-Outputs (never committed, strictly under /opt/unixnu-out/stage9d-mali-metal/panvk/):
+Outputs (never committed, strictly under ${UNIXNU_OUT_DIR:-./out}/stage9d-mali-metal/panvk/):
   - libvulkan_panfrost.dylib (arm64e, stripped, weak-imports self-bound, 4 KiB ad-hoc signed)
   - panvk-build-info.json (CDHash, Mach-O UUID, sha256)
 Also exports the clean Mesa git diff to source/UniXNU-violin/patches/mesa/panvk-darwin-kmd.patch.
@@ -25,17 +25,17 @@ SOURCE_ROOT = VIOLIN.parent
 UNIXNU = SOURCE_ROOT / "UniXNU"
 COMMON = SOURCE_ROOT / "UniXNU-xring-o1-common"
 
-MESA_SRC = Path("/opt/unixnu-out/stage9c-mali-metal/src/mesa")
-HOST_TOOLS_BUILD = Path("/opt/unixnu-out/stage9d-mali-metal/mesa-host-tools")
-HOST_BIN = Path("/opt/unixnu-out/stage9d-mali-metal/host-tools/bin")
-OUT_BUILD = Path("/opt/unixnu-out/stage9d-mali-metal/mesa-panvk-ios27")
-OUT_DIR = Path("/opt/unixnu-out/stage9d-mali-metal/panvk")
+MESA_SRC = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage9c-mali-metal/src/mesa"
+HOST_TOOLS_BUILD = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage9d-mali-metal/mesa-host-tools"
+HOST_BIN = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage9d-mali-metal/host-tools/bin"
+OUT_BUILD = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage9d-mali-metal/mesa-panvk-ios27"
+OUT_DIR = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage9d-mali-metal/panvk"
 
-TOOLCHAIN = Path("/opt/unixnu-out/toolchain-arm64e")
+TOOLCHAIN = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "toolchain-arm64e"
 LLVM_BIN = TOOLCHAIN / "llvm/bin"
 CLT_BIN = TOOLCHAIN / "CommandLineTools/usr/bin"
-SDK = Path("/opt/unixnu-out/stage8f-wallpaper-trollstore/sdk/iPhoneOS16.5.sdk")
-LDID_HOST = Path("/opt/unixnu-out/stage8f-wallpaper-trollstore/host-ldid/ldid-host")
+SDK = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage8f-wallpaper-trollstore/sdk/iPhoneOS16.5.sdk"
+LDID_HOST = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage8f-wallpaper-trollstore/host-ldid/ldid-host"
 ABI_DIR = COMMON / "drivers/XringMaliCsf"
 KMOD_DARWIN_SRC = VIOLIN / "drivers/PanvkDarwin/pan_kmod_darwin.c"
 PATCH_EXPORT = VIOLIN / "patches/mesa/panvk-darwin-kmd.patch"

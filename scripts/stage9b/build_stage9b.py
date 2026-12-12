@@ -5,8 +5,8 @@ for Xiaomi Pad 7S Pro (violin / O81A / XRING O1 / Immortalis-G925 MC16 / ipados-
 
 Safety & provenance guarantees:
   - Zero edits to upstream source/UniXNU.
-  - OEM CSF firmware blob (/opt/unixnu-out/stage9-gpu/firmware/mali_csffw.bin) is assembled
-    strictly inside /opt/unixnu-out/stage9-gpu/stage9b2b-xnu-kmd/obj/ (NEVER in git) and
+  - OEM CSF firmware blob (${UNIXNU_OUT_DIR:-./out}/stage9-gpu/firmware/mali_csffw.bin) is assembled
+    strictly inside ${UNIXNU_OUT_DIR:-./out}/stage9-gpu/stage9b2b-xnu-kmd/obj/ (NEVER in git) and
     verified against its exact SHA-256 before linking.
   - Runs XringMaliCsf Host ASan+UBSan TDD (7/7) + aarch64 freestanding compile gate first.
   - Performs arm64e PAC vtable audit comparing __ZTV12XringMaliCsf against in-tree IOService.cpo
@@ -32,20 +32,20 @@ COMMON = Path(os.environ.get("UNIXNU_COMMON_DIR", str(SOURCE_ROOT / "UniXNU-xrin
 UEFI = Path(os.environ.get("UNIXNU_UEFI_DIR", str(SOURCE_ROOT / "uefi-violin")))
 MKBOOTV4 = ARCHIVE_DIR.parent / "stage8a" / "mkbootv4.py"
 
-ORIG_TREE = Path("/opt/unixnu-out/violin/ipados-27.0.1-24A446/violin/tree")
-STAGE7H = Path("/opt/unixnu-out/stage7h-apfs")
-STAGE7J = Path("/opt/unixnu-out/stage7j-qemu-launchd")
-STAGE8B = Path("/opt/unixnu-out/stage8b-mem10g-shngdata")
-STAGE8C = Path("/opt/unixnu-out/stage8c-touch-highhz")
-IPSW24 = Path("/opt/unixnu-out/ipsw/24A446")
-ASSETS24 = Path("/opt/unixnu-out/macos26-assets-24A446")
-OUT = Path("/opt/unixnu-out/stage9-gpu/stage9b2b-xnu-kmd")
+ORIG_TREE = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "violin/ipados-27.0.1-24A446/violin/tree"
+STAGE7H = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage7h-apfs"
+STAGE7J = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage7j-qemu-launchd"
+STAGE8B = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage8b-mem10g-shngdata"
+STAGE8C = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage8c-touch-highhz"
+IPSW24 = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "ipsw/24A446"
+ASSETS24 = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "macos26-assets-24A446"
+OUT = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage9-gpu/stage9b2b-xnu-kmd"
 
-OEM_MALI_FW = Path("/opt/unixnu-out/stage9-gpu/firmware/mali_csffw.bin")
+OEM_MALI_FW = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage9-gpu/firmware/mali_csffw.bin"
 OEM_MALI_FW_SHA256 = "30f1a912a6bc507b1e562e91755aeffd1184a7cb73793dc5b9e24edfbe08b181"
 OEM_MALI_FW_BYTES = 307200
 
-TOOLCHAIN = Path("/opt/unixnu-out/toolchain-arm64e")
+TOOLCHAIN = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "toolchain-arm64e"
 CLT = TOOLCHAIN / "CommandLineTools/usr"
 XCTC = TOOLCHAIN / "XcodeDefault.xctoolchain/usr"
 
@@ -203,7 +203,7 @@ def main():
     run(["bash", mali_dir / "tests/run_tdd.sh"], env=host_env)
 
     # 2. Verify / reuse Stage-8C PAC-audited archives (or rebuild if --rebuild-deps)
-    ufs_root_late_o = Path("/opt/unixnu-out/stage7n-dualboot-d1/obj/XringUfsRoot.late.o")
+    ufs_root_late_o = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage7n-dualboot-d1/obj/XringUfsRoot.late.o"
     disp_a = STAGE8C / "native-legacy-display/libNativeLegacyDisplay.late.a"
     hid_a = STAGE8C / "violin-hid-input/libViolinHidInput.late.a"
     gop_a = STAGE8C / "violin-gop-presenter/libViolinGopPresenter.a"
@@ -348,10 +348,10 @@ def main():
 
     extra_archives = " ".join([
         f"-Wl,-force_load,{stage9b_a}",
-        "-Wl,-force_load,/opt/unixnu-out/stage6-build/libXringUfs.a",
+        "-Wl,-force_load,${UNIXNU_OUT_DIR:-./out}/stage6-build/libXringUfs.a",
         f"-Wl,-force_load,{disp_a}",
         f"-Wl,-force_load,{gop_a}",
-        "-Wl,-force_load,/opt/unixnu-out/stage7f-backlight/xring-backlight/libXringBacklight.a",
+        "-Wl,-force_load,${UNIXNU_OUT_DIR:-./out}/stage7f-backlight/xring-backlight/libXringBacklight.a",
         f"-Wl,-force_load,{hid_a}",
         f"-Wl,-force_load,{touch_a}",
         f"-Wl,-force_load,{mali_a}",

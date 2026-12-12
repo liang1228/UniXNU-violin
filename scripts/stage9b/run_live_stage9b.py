@@ -1,6 +1,7 @@
+import os
 #!/usr/bin/env python3
 """
-Stage-9B-2B live boot_b XNU arm64e XringMaliCsf KMD validation runner for violin (0401481180981540).
+Stage-9B-2B live boot_b XNU arm64e XringMaliCsf KMD validation runner for violin (<device-serial>).
 - Strictly flashes ONLY inactive boot_b (NEVER touches slot _a / LUN 2 GPT #1..#80 / userdata / SHNGROOT).
 - Uses native adb.exe / fastboot.exe and passes multi-line root scripts via stdin (PRJ-061).
 - Waits for violin_stage5_watchdog=150 clean XringMaliCsf prepareReboot() teardown and auto-fallback to Android _a.
@@ -18,8 +19,8 @@ import sys
 import tempfile
 import time
 
-SERIAL = "0401481180981540"
-ROOT = pathlib.Path(r"E:\workspace\projects\unixnu-violin")
+SERIAL = "<device-serial>"
+ROOT = pathlib.Path(os.environ.get("UNIXNU_WORKSPACE", ".")).resolve()
 OUT_DIR = ROOT / "outputs" / "stage9-gpu-metal" / "stage9b2b-xnu-kmd"
 STAGE9B_IMG = pathlib.Path(
     r"\\wsl.localhost\Ubuntu\opt\unixnu-out\stage9-gpu\stage9b2b-xnu-kmd\violin-stage9b-live-10g-warm-boot_b.img"
@@ -36,7 +37,7 @@ MAX_BOOT_B_BYTES = 96 * 1024 * 1024
 
 def find_tool(name: str) -> str:
     for cand in [
-        rf"C:\Users\zeooon3\AppData\Local\Android\Sdk\platform-tools\{name}.exe",
+        rf"C:\Users\<user>\AppData\Local\Android\Sdk\platform-tools\{name}.exe",
         rf"C:\platform-tools\{name}.exe",
     ]:
         if pathlib.Path(cand).exists():

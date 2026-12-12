@@ -24,18 +24,18 @@ SOURCE_ROOT = VIOLIN.parent
 UNIXNU = SOURCE_ROOT / "UniXNU"
 COMMON = SOURCE_ROOT / "UniXNU-xring-o1-common"
 
-TOOLCHAIN = Path("/opt/unixnu-out/toolchain-arm64e")
+TOOLCHAIN = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "toolchain-arm64e"
 LLVM_BIN = TOOLCHAIN / "llvm/bin"
 CLT_BIN = TOOLCHAIN / "CommandLineTools/usr/bin"
-STAGE8F = Path("/opt/unixnu-out/stage8f-wallpaper-trollstore")
+STAGE8F = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage8f-wallpaper-trollstore"
 SDK = STAGE8F / "sdk/iPhoneOS16.5.sdk"
 LDID_HOST = STAGE8F / "host-ldid/ldid-host"
-OUT = Path("/opt/unixnu-out/stage9d-mali-metal")
+OUT = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage9d-mali-metal"
 
 BRIDGE_A = OUT / "bridge/ios27/libmali_metal_bridge.a"
 PANVK_DYLIB = OUT / "panvk/libvulkan_panfrost.dylib"
 PANVK_INFO = OUT / "panvk/panvk-build-info.json"
-VULKAN_INC = Path("/opt/unixnu-out/stage9c-mali-metal/src/mesa/include")
+VULKAN_INC = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage9c-mali-metal/src/mesa/include"
 ABI_INC = COMMON / "drivers/XringMaliCsf"
 ADRENO_METAL_DIR = OUT / "upstream/AdrenoMetal"
 PLUGIN_MM = VIOLIN / "drivers/ViolinMaliMetal/NativeMaliMetalPlugin.mm"

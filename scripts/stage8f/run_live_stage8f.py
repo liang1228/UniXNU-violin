@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Safe unattended live boot_b validation runner for Stage-8F (Wallpaper + AppSync + TrollStore)
-on Xiaomi Pad 7S Pro (violin / 0401481180981540).
+on Xiaomi Pad 7S Pro (violin / <device-serial>).
 
 Safety invariants:
-  - Targets ONLY serial 0401481180981540 (refuses any other device).
+  - Targets ONLY serial <device-serial> (refuses any other device).
   - Strictly uses native platform-tools adb.exe/fastboot.exe (avoids adb.CMD per PRJ-061).
   - Never modifies Android slot _a, LUN 2 GPT, userdata, or SHNGROOT v2 (verifies 0d7121e2...).
   - Backs up full 96 MiB current boot_b with SHA-256 verification before flashing; auto-restores
@@ -18,9 +18,9 @@ import subprocess
 import sys
 import time
 
-SERIAL = "0401481180981540"
-ADB = r"C:\Users\zeooon3\AppData\Local\Android\Sdk\platform-tools\adb.exe"
-FASTBOOT = r"C:\Users\zeooon3\AppData\Local\Android\Sdk\platform-tools\fastboot.exe"
+SERIAL = "<device-serial>"
+ADB = r"C:\Users\<user>\AppData\Local\Android\Sdk\platform-tools\adb.exe"
+FASTBOOT = r"C:\Users\<user>\AppData\Local\Android\Sdk\platform-tools\fastboot.exe"
 EXPECTED_BOOT_A_PREFIX = "ed207321"
 EXPECTED_SHNGROOT_PREFIX = "0d7121e2"
 

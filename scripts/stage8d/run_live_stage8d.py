@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Safe live boot_b validation runner for Stage-8D on Xiaomi Pad 7S Pro (violin / 0401481180981540).
+"""Safe live boot_b validation runner for Stage-8D on Xiaomi Pad 7S Pro (violin / <device-serial>).
 
 Safety invariants:
-  - Targets ONLY serial 0401481180981540 (refuses any other device).
+  - Targets ONLY serial <device-serial> (refuses any other device).
   - Strictly uses native platform-tools adb.exe/fastboot.exe (avoids adb.CMD per PRJ-061).
   - Never modifies Android slot _a, LUN 2 GPT, userdata, or SHNGROOT v2 (verifies SHA-256 0d7121e2...).
   - Backs up full 96 MiB current boot_b with SHA-256 verification before flashing.
@@ -22,9 +22,9 @@ import subprocess
 import sys
 import time
 
-SERIAL = "0401481180981540"
-ADB = r"C:\Users\zeooon3\AppData\Local\Android\Sdk\platform-tools\adb.exe"
-FASTBOOT = r"C:\Users\zeooon3\AppData\Local\Android\Sdk\platform-tools\fastboot.exe"
+SERIAL = "<device-serial>"
+ADB = r"C:\Users\<user>\AppData\Local\Android\Sdk\platform-tools\adb.exe"
+FASTBOOT = r"C:\Users\<user>\AppData\Local\Android\Sdk\platform-tools\fastboot.exe"
 EXPECTED_BOOT_A_PREFIX = "ed207321"
 EXPECTED_SHNGROOT_PREFIX = "0d7121e2"
 
@@ -105,7 +105,7 @@ def analyze_live_ramoops(text: str, crash_reason: str) -> dict:
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--boot-img", required=True, help="Windows path to violin-stage8d-live-10g-warm-boot_b.img")
-    ap.add_argument("--out-dir", default=r"E:\workspace\projects\unixnu-violin\outputs\stage8d-drivers-apps\live",
+    ap.add_argument("--out-dir", default=r"<workspace>/outputs\stage8d-drivers-apps\live",
                     help="Directory for boot_b backup, Android baseline, and captured ramoops logs")
     ap.add_argument("--wait-sec", type=int, default=2600,
                     help="Max seconds to wait for warm PSCI reset fallback to Android (default 2600s for 7x300s)")
@@ -120,7 +120,7 @@ def main():
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    # 1. Verify target tablet 0401481180981540 is online in ADB and on slot _a
+    # 1. Verify target tablet <device-serial> is online in ADB and on slot _a
     devs = run_cmd([ADB, "-s", SERIAL, "devices", "-l"]).stdout
     online_serials = [
         parts[0] for l in devs.splitlines()

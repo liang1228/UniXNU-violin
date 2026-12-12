@@ -299,11 +299,11 @@ def patch_and_audit_pac(raw_obj: bytes, orig_divs: list[int], expected_slots: in
 def main():
     violin_root = Path(__file__).resolve().parents[1]
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--tree", type=Path, default=Path("/opt/unixnu-out/stage7j-qemu-launchd/tree"))
+    ap.add_argument("--tree", type=Path, default=Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage7j-qemu-launchd/tree")
     ap.add_argument("--unixnu", type=Path, default=violin_root.parent / "UniXNU")
-    ap.add_argument("--kernelcache", type=Path, default=Path("/opt/unixnu-out/ipsw/24A446/kernelcache.decompressed"))
+    ap.add_argument("--kernelcache", type=Path, default=Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "ipsw/24A446/kernelcache.decompressed")
     ap.add_argument("--source", type=Path, default=violin_root / "drivers/ViolinHidInput/ViolinHidInput.cpp")
-    ap.add_argument("--out-dir", type=Path, default=Path("/opt/unixnu-out/stage8c-touch/violin-hid-input"))
+    ap.add_argument("--out-dir", type=Path, default=Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage8c-touch/violin-hid-input")
     ap.add_argument("--collection-slide", type=lambda s: int(s, 0), default=0x1F000000000)
     args = ap.parse_args()
 

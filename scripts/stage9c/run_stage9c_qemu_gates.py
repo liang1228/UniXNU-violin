@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import os
 """Reuse the established initialization gates against Stage-9C artifacts."""
 import importlib.util
 import json
@@ -6,7 +7,7 @@ from pathlib import Path
 import sys
 
 HERE = Path(__file__).resolve().parent
-OUT = Path("/opt/unixnu-out/stage9c-prj067/async-policy")
+OUT = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage9c-prj067/async-policy"
 
 def main():
     global OUT

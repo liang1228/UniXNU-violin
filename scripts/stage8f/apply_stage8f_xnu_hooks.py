@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import os
 """Idempotently install Stage-8F isolated xnu-work hooks (zero edits to source/UniXNU):
   1. Chains apply_stage8e_xnu_hooks.py (Stage-8A/8B/8C/9B/9C/8D/8E).
   2. bsd/vfs/kpi_vfs.c:
@@ -39,7 +40,7 @@ import importlib.util
 from pathlib import Path
 import re
 
-XNU_WORK = Path("/opt/unixnu-out/stage7j-qemu-launchd/tree/.cache/xnu-work")
+XNU_WORK = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage7j-qemu-launchd/tree/.cache/xnu-work"
 STAGE8E_HOOKS = Path(__file__).resolve().parent.parent / "stage8e" / "apply_stage8e_xnu_hooks.py"
 
 APPSYNC_TRUST_INC = """/* User applications acquire boot-lifetime trust when XNU loads their signature.

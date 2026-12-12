@@ -6,7 +6,7 @@ Build Stage-9B-3 Kernel Driver Archives:
 
 Runs:
   - Host ASan+UBSan TDD + freestanding AArch64 compile check
-  - OEM mali_csffw.bin SHA-256 verification (strictly under /opt/unixnu-out/, never in git)
+  - OEM mali_csffw.bin SHA-256 verification (strictly under ${UNIXNU_OUT_DIR:-./out}/, never in git)
   - Full arm64e PAC vtable audit on XringMaliCsf, AGXDeviceUserClient, and AGXAccelerator
 """
 import hashlib
@@ -24,14 +24,14 @@ SOURCE_ROOT = VIOLIN.parent
 UNIXNU = Path(os.environ.get("UNIXNU_DIR", str(SOURCE_ROOT / "UniXNU")))
 COMMON = Path(os.environ.get("UNIXNU_COMMON_DIR", str(SOURCE_ROOT / "UniXNU-xring-o1-common")))
 
-STAGE7J = Path("/opt/unixnu-out/stage7j-qemu-launchd")
-OUT = Path("/opt/unixnu-out/stage9d-mali-metal/kmd")
+STAGE7J = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage7j-qemu-launchd"
+OUT = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage9d-mali-metal/kmd"
 
-OEM_MALI_FW = Path("/opt/unixnu-out/stage9-gpu/firmware/mali_csffw.bin")
+OEM_MALI_FW = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage9-gpu/firmware/mali_csffw.bin"
 OEM_MALI_FW_SHA256 = "30f1a912a6bc507b1e562e91755aeffd1184a7cb73793dc5b9e24edfbe08b181"
 OEM_MALI_FW_BYTES = 307200
 
-TOOLCHAIN = Path("/opt/unixnu-out/toolchain-arm64e")
+TOOLCHAIN = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "toolchain-arm64e"
 CLT = TOOLCHAIN / "CommandLineTools/usr"
 XCTC = TOOLCHAIN / "XcodeDefault.xctoolchain/usr"
 

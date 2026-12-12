@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import os
 """Idempotently install Stage-8E isolated xnu-work hooks (zero edits to source/UniXNU):
   1. Runs all Stage-8D hooks (which include Stage-8A/8B/8C/9B/9C: BOOTSTRAP_TABLE_SIZE=34,
      warm-resume-safe ViolinBootPolicy, PRJ-067 CA_DISABLE_ASYNCHRONOUS=1 in backboardd,
@@ -12,7 +13,7 @@ import importlib.util
 from pathlib import Path
 import re
 
-XNU_WORK = Path("/opt/unixnu-out/stage7j-qemu-launchd/tree/.cache/xnu-work")
+XNU_WORK = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage7j-qemu-launchd/tree/.cache/xnu-work"
 STAGE8D_HOOKS = Path(__file__).resolve().parent.parent / "stage8d" / "apply_stage8d_xnu_hooks.py"
 
 

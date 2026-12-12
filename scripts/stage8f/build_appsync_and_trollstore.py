@@ -27,18 +27,18 @@ SOURCE_ROOT = VIOLIN.parent
 UNIXNU = SOURCE_ROOT / "UniXNU"
 APPSYNC_DIR = UNIXNU / "scripts/appsync"
 
-TOOLCHAIN = Path("/opt/unixnu-out/toolchain-arm64e")
+TOOLCHAIN = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "toolchain-arm64e"
 LLVM_BIN = TOOLCHAIN / "llvm/bin"
 CLT_BIN = TOOLCHAIN / "CommandLineTools/usr/bin"
-STAGE7J = Path("/opt/unixnu-out/stage7j-qemu-launchd")
-OUT_ROOT = Path("/opt/unixnu-out/stage8f-wallpaper-trollstore")
+STAGE7J = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage7j-qemu-launchd"
+OUT_ROOT = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage8f-wallpaper-trollstore"
 
 SDK_PATH = OUT_ROOT / "sdk/iPhoneOS16.5.sdk"
 SOURCES_DIR = OUT_ROOT / "sources"
 OS_INPUTS = OUT_ROOT / "os-inputs"
 OVERLAYS_DIR = OUT_ROOT / "overlays"
 DEFAULT_TS_APP = Path(
-    "/mnt/c/Users/zeooon3/.gemini/antigravity/brain/"
+    "/mnt/c/Users/<user>/.gemini/antigravity/brain/"
     "fc10f3a9-d608-4538-8e8a-80974e8896f3/scratch/trollstore_inspect/unpacked/TrollStore.app"
 )
 

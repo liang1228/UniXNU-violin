@@ -1,0 +1,10 @@
+{
+  "schema": "violin-hal-overlay-v1",
+  "mode": "replace_dir_non_union",
+  "mount_target": "/Library/Audio/Plug-Ins/HAL",
+  "retained_bundles": [
+    "ViolinAudioPlugIn.driver",
+    "BTAudioHALPlugin.driver"
+  ],
+  "note": "Replaces stock HAL directory with the 2-bundle set so unused stock Apple HAL plug-ins do not interfere with XRING O1 audio routing."
+}

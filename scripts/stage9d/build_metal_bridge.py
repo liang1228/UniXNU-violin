@@ -4,7 +4,7 @@
 
 Targets latest upstream UniXNU/metal2vulkan (development @ 87a869f7fc4b73265d4812c40d8cccb6a83c7b17,
 0 carried patches) + UniXNU/AdrenoMetal (b25e48e51dfdf4b3889ede6e701ab7dd59929a03) without modifying
-source/UniXNU. Output lives strictly under /opt/unixnu-out/stage9d-mali-metal/bridge/.
+source/UniXNU. Output lives strictly under ${UNIXNU_OUT_DIR:-./out}/stage9d-mali-metal/bridge/.
 """
 import argparse
 import hashlib
@@ -19,15 +19,15 @@ import tempfile
 SCRIPT_DIR = Path(__file__).resolve().parent
 VIOLIN = SCRIPT_DIR.parents[1]
 
-OUT = Path("/opt/unixnu-out/stage9d-mali-metal/bridge")
-TARGET_DIR = Path("/opt/unixnu-out/stage9d-mali-metal/m2v-target-v2")
-UPSTREAM_DIR = Path("/opt/unixnu-out/stage9d-mali-metal/upstream")
+OUT = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage9d-mali-metal/bridge"
+TARGET_DIR = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage9d-mali-metal/m2v-target-v2"
+UPSTREAM_DIR = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage9d-mali-metal/upstream"
 SOURCE = UPSTREAM_DIR / "metal2vulkan"
 ADRENO_METAL = UPSTREAM_DIR / "AdrenoMetal"
-TOOLCHAIN = Path("/opt/unixnu-out/toolchain-arm64e")
-SDK = Path("/opt/unixnu-out/stage8f-wallpaper-trollstore/sdk/iPhoneOS16.5.sdk")
-RUSTUP_HOME = Path("/opt/unixnu-out/rustup")
-CARGO_HOME = Path("/opt/unixnu-out/cargo")
+TOOLCHAIN = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "toolchain-arm64e"
+SDK = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage8f-wallpaper-trollstore/sdk/iPhoneOS16.5.sdk"
+RUSTUP_HOME = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "rustup"
+CARGO_HOME = Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "cargo"
 
 PIN = "87a869f7fc4b73265d4812c40d8cccb6a83c7b17"
 ADRENO_METAL_PIN = "b25e48e51dfdf4b3889ede6e701ab7dd59929a03"

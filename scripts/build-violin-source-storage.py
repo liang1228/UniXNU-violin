@@ -223,12 +223,12 @@ def find_tool(names: list[str]) -> str:
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--unixnu", type=Path, default=Path("/mnt/e/workspace/projects/unixnu-violin/source/UniXNU"))
-    ap.add_argument("--common", type=Path, default=Path("/mnt/e/workspace/projects/unixnu-violin/source/UniXNU-xring-o1-common"))
-    ap.add_argument("--board", type=Path, default=Path("/mnt/e/workspace/projects/unixnu-violin/source/UniXNU-violin"))
-    ap.add_argument("--tree", type=Path, default=Path("/opt/unixnu-out/violin/ipados-27.0.1-24A446/violin/tree"))
-    ap.add_argument("--kernelcache", type=Path, default=Path("/opt/unixnu-out/ipsw/24A446/kernelcache.decompressed"))
-    ap.add_argument("--out-dir", type=Path, default=Path("/opt/unixnu-out/stage7g-storage/source-storage"))
+    ap.add_argument("--unixnu", type=Path, default=Path(os.environ.get("UNIXNU_WORKSPACE", ".")) / "source/UniXNU")
+    ap.add_argument("--common", type=Path, default=Path(os.environ.get("UNIXNU_WORKSPACE", ".")) / "source/UniXNU-xring-o1-common")
+    ap.add_argument("--board", type=Path, default=Path(os.environ.get("UNIXNU_WORKSPACE", ".")) / "source/UniXNU-violin")
+    ap.add_argument("--tree", type=Path, default=Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "violin/ipados-27.0.1-24A446/violin/tree")
+    ap.add_argument("--kernelcache", type=Path, default=Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "ipsw/24A446/kernelcache.decompressed")
+    ap.add_argument("--out-dir", type=Path, default=Path(os.environ.get("UNIXNU_OUT_DIR", "./out")) / "stage7g-storage/source-storage")
     args = ap.parse_args()
 
     unixnu = args.unixnu.resolve()
