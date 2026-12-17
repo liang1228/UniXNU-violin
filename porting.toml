@@ -39,7 +39,7 @@ next_action = [
   "Publish tagged Format 2 commits, add the unixnu GitHub topic, and verify automated unixnu.com device catalog indexing.",
 ]
 evidence = [
-  { kind = "host", revision = "44e26e74c7c74eec0f75e521e01d0c9db8f1ea31", reference = "reports/WAVE3-VERIFICATION-SUMMARY.md", command = "python3 scripts/porting-record.py check --device ../UniXNU-violin --base origin/main && ./unixnu status --json -D ../UniXNU-violin", result = "14/14 structured porting areas valid, feeds.toml aligned to Wave 3.0i SHAs, board.toml/dts/violin.dts resolved cleanly with zero hygiene leaks." },
+  { kind = "host", revision = "f056867affe82060cabf7e121935475ae8ffc1d1", reference = "reports/WAVE3-VERIFICATION-SUMMARY.md", command = "python3 scripts/porting-record.py check --device ../UniXNU-violin --base origin/main && ./unixnu status --json -D ../UniXNU-violin", result = "14/14 structured porting areas valid, feeds.toml aligned to Wave 3.0i SHAs, board.toml/dts/violin.dts resolved cleanly with zero hygiene leaks." },
 ]
 
 [[area]]
@@ -107,7 +107,7 @@ next_action = [
   "Validate 10-core sustained thermal telemetry under macOS 27.3 profile.",
 ]
 evidence = [
-  { kind = "device", revision = "44e26e74c7c74eec0f75e521e01d0c9db8f1ea31", reference = "reports/WAVE3-VERIFICATION-SUMMARY.md", command = "bash ../UniXNU-xring-o1-common/scripts/run-host-tdd.sh && /usr/libexec/violin_cpu_mem_bw --json", result = "10/10 CPU cores online on live violin with 24 MHz timebase, 64-bit CCIDX, SSBS/crypto, and sched_clutch policy=3 X925 1T verified; patches 03..10 dry-run with 0 fuzz." },
+  { kind = "device", revision = "f056867affe82060cabf7e121935475ae8ffc1d1", reference = "reports/WAVE3-VERIFICATION-SUMMARY.md", command = "bash ../UniXNU-xring-o1-common/scripts/run-host-tdd.sh && /usr/libexec/violin_cpu_mem_bw --json", result = "10/10 CPU cores online on live violin with 24 MHz timebase, 64-bit CCIDX, SSBS/crypto, and sched_clutch policy=3 X925 1T verified; patches 03..10 dry-run with 0 fuzz." },
 ]
 
 [[area]]
@@ -140,7 +140,7 @@ next_action = [
   "Profile Wired memory ceiling under long-duration multi-app desktop sessions.",
 ]
 evidence = [
-  { kind = "device", revision = "44e26e74c7c74eec0f75e521e01d0c9db8f1ea31", reference = "reports/WAVE3-VERIFICATION-SUMMARY.md", command = "bash ../UniXNU-xring-o1-common/scripts/run-host-tdd.sh", result = "11.75 GiB Bank 1 / 8 GiB XNU window, SH_INNER_MEMORY (0x3) + pmap_wc_fix (108/108 host TDD), and XringVcodec v2.6 (21/21 host TDD + 13/13 live HW streams) verified on violin." },
+  { kind = "device", revision = "f056867affe82060cabf7e121935475ae8ffc1d1", reference = "reports/WAVE3-VERIFICATION-SUMMARY.md", command = "bash ../UniXNU-xring-o1-common/scripts/run-host-tdd.sh", result = "11.75 GiB Bank 1 / 8 GiB XNU window, SH_INNER_MEMORY (0x3) + pmap_wc_fix (108/108 host TDD), and XringVcodec v2.6 (21/21 host TDD + 13/13 live HW streams) verified on violin." },
 ]
 
 [[area]]
@@ -238,7 +238,7 @@ next_action = [
   "Complete Pogo HLDO3/MLDO5 power sequencing and Novatek active stylus HID tuning.",
 ]
 evidence = [
-  { kind = "device", revision = "44e26e74c7c74eec0f75e521e01d0c9db8f1ea31", reference = "reports/WAVE3-VERIFICATION-SUMMARY.md", command = "bash ../UniXNU-xring-o1-common/scripts/run-host-tdd.sh", result = "test_spi9, test_pmic (4/4), test_sensors v2.4 (19 groups / 16 selftests), and test_nanosic (5/5) PASS; live NVT-36536 unlock, 360-degree IMU rotation, and screen-off 0 Hz pause verified on violin." },
+  { kind = "device", revision = "f056867affe82060cabf7e121935475ae8ffc1d1", reference = "reports/WAVE3-VERIFICATION-SUMMARY.md", command = "bash ../UniXNU-xring-o1-common/scripts/run-host-tdd.sh", result = "test_spi9, test_pmic (4/4), test_sensors v2.4 (19 groups / 16 selftests), and test_nanosic (5/5) PASS; live NVT-36536 unlock, 360-degree IMU rotation, and screen-off 0 Hz pause verified on violin." },
 ]
 
 [[area]]
@@ -271,7 +271,7 @@ next_action = [
   "Extend NativeMaliMetal private SPI coverage against macOS 27.3 contract and profile 120 Hz desktop tail latency.",
 ]
 evidence = [
-  { kind = "device", revision = "44e26e74c7c74eec0f75e521e01d0c9db8f1ea31", reference = "reports/WAVE3-VERIFICATION-SUMMARY.md", command = "python3 -B ../NativeMaliMetal/tools/run_host_tdd.py && /usr/libexec/violin_pixel_regression --compare-golden", result = "11/11 NativeMaliMetal host suites PASS (assert_fail=True, forb_ldd=0); live wave3.0i achieved 15/15 pixel regression (max_delta=0), FP32 2384.57 GFLOPS, FP16 4528.80 GFLOPS, and 0 MMU faults." },
+  { kind = "device", revision = "f056867affe82060cabf7e121935475ae8ffc1d1", reference = "reports/WAVE3-VERIFICATION-SUMMARY.md", command = "python3 -B ../NativeMaliMetal/tools/run_host_tdd.py && /usr/libexec/violin_pixel_regression --compare-golden", result = "11/11 NativeMaliMetal host suites PASS (assert_fail=True, forb_ldd=0); live wave3.0i achieved 15/15 pixel regression (max_delta=0), FP32 2384.57 GFLOPS, FP16 4528.80 GFLOPS, and 0 MMU faults." },
 ]
 
 [[area]]
@@ -304,7 +304,7 @@ next_action = [
   "Validate sustained Wi-Fi + BT coexistence and USB Host peripheral enumeration.",
 ]
 evidence = [
-  { kind = "device", revision = "44e26e74c7c74eec0f75e521e01d0c9db8f1ea31", reference = "reports/WAVE3-VERIFICATION-SUMMARY.md", command = "bash ../UniXNU-xring-o1-common/scripts/run-host-tdd.sh", result = "All 8 Wi-Fi/PCIe suites, BT v2.7a 49/49, DWC3, and USBHost 15/15 PASS; live MT6639 Wi-Fi 7 STA, BT READY(15), and Dropbear SSH verified on violin." },
+  { kind = "device", revision = "f056867affe82060cabf7e121935475ae8ffc1d1", reference = "reports/WAVE3-VERIFICATION-SUMMARY.md", command = "bash ../UniXNU-xring-o1-common/scripts/run-host-tdd.sh", result = "All 8 Wi-Fi/PCIe suites, BT v2.7a 49/49, DWC3, and USBHost 15/15 PASS; live MT6639 Wi-Fi 7 STA, BT READY(15), and Dropbear SSH verified on violin." },
 ]
 
 [[area]]
@@ -428,7 +428,7 @@ next_action = [
   "Run end-to-end Format 2 ./unixnu release build against upstream UniXNU main when macOS runner inputs are staged.",
 ]
 evidence = [
-  { kind = "host", revision = "44e26e74c7c74eec0f75e521e01d0c9db8f1ea31", reference = "reports/WAVE3-VERIFICATION-SUMMARY.md", command = "cmp -s scripts/package.sh ../UniXNU/templates/package.sh && python3 -B scripts/plugin_schema.py --selftest && python3 -B scripts/violin_launchd_patch.py", result = "package.sh byte-identical to UniXNU template; plugin_schema, violin_launchd_patch, test_ipawatch_v2 (45/45), and test_perf_suite_core (4306/4306) all PASS." },
+  { kind = "host", revision = "f056867affe82060cabf7e121935475ae8ffc1d1", reference = "reports/WAVE3-VERIFICATION-SUMMARY.md", command = "cmp -s scripts/package.sh ../UniXNU/templates/package.sh && python3 -B scripts/plugin_schema.py --selftest && python3 -B scripts/violin_launchd_patch.py", result = "package.sh byte-identical to UniXNU template; plugin_schema, violin_launchd_patch, test_ipawatch_v2 (45/45), and test_perf_suite_core (4306/4306) all PASS." },
 ]
 
 [[area]]
@@ -460,5 +460,5 @@ next_action = [
   "Maintain automated hygiene auditing across all future diagnostics additions.",
 ]
 evidence = [
-  { kind = "device", revision = "44e26e74c7c74eec0f75e521e01d0c9db8f1ea31", reference = "reports/WAVE3-VERIFICATION-SUMMARY.md", command = "bash ../UniXNU-xring-o1-common/scripts/run-host-tdd.sh && python3 -B userspace/perf-suite/run_violin_benchmark.py --selftest", result = "DWC3 CDC, USB file/screen, Dual-CDC hotd (16/16), perf-suite core (4306/4306), and orchestrator selftest (75/75) PASS; live ramoops, Hyplog, CDC diagnostics, 15/15 pixel gate, and 3-way benchmarks verified on violin." },
+  { kind = "device", revision = "f056867affe82060cabf7e121935475ae8ffc1d1", reference = "reports/WAVE3-VERIFICATION-SUMMARY.md", command = "bash ../UniXNU-xring-o1-common/scripts/run-host-tdd.sh && python3 -B userspace/perf-suite/run_violin_benchmark.py --selftest", result = "DWC3 CDC, USB file/screen, Dual-CDC hotd (16/16), perf-suite core (4306/4306), and orchestrator selftest (75/75) PASS; live ramoops, Hyplog, CDC diagnostics, 15/15 pixel gate, and 3-way benchmarks verified on violin." },
 ]
