@@ -2,10 +2,10 @@
 kind = "soc"
 name = "xring-o1"
 git = "https://github.com/liang1228/UniXNU-xring-o1-common.git"
-commit = "9fb8bdd7cfe299d5a22e6126dcf82cacd4525fe0"
+commit = "e0a326f57aad388505d33d65205cf6815718e444"
 
 [[source]]
 kind = "driver"
 name = "NativeMaliMetal"
 git = "https://github.com/liang1228/NativeMaliMetal.git"
-commit = "ad0d5848f782250ebacef237d307bdb4a46cbe42"
+commit = "a353fdb9656be66bffd669381cb12099e7bcc1c0"

@@ -1,0 +1,25 @@
+#version 450
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+layout(std430, set = 0, binding = 0) readonly buffer MatA { float A[]; };
+layout(std430, set = 0, binding = 1) readonly buffer MatB { float B[]; };
+layout(std430, set = 0, binding = 2) writeonly buffer MatC { float C[]; };
+layout(push_constant) uniform PC { uint N; } pc;
+shared float As[16][16];
+shared float Bs[16][16];
+void main() {
+    uvec2 tid = gl_LocalInvocationID.xy;
+    uvec2 gid = gl_GlobalInvocationID.xy;
+    uint N = pc.N;
+    float acc = 0.0;
+    uint tiles = N / 16u;
+    for (uint t = 0u; t < tiles; ++t) {
+        As[tid.y][tid.x] = A[gid.y * N + (t * 16u + tid.x)];
+        Bs[tid.y][tid.x] = B[(t * 16u + tid.y) * N + gid.x];
+        barrier();
+        for (uint k = 0u; k < 16u; ++k) {
+            acc = fma(As[tid.y][k], Bs[k][tid.x], acc);
+        }
+        barrier();
+    }
+    C[gid.y * N + gid.x] = acc;
+}

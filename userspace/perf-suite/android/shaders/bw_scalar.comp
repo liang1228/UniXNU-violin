@@ -1,0 +1,8 @@
+#version 450
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+layout(std430, set = 0, binding = 0) readonly buffer SrcBuf { float src[]; };
+layout(std430, set = 0, binding = 1) writeonly buffer DstBuf { float dst[]; };
+void main() {
+    uint gid = gl_GlobalInvocationID.y * (gl_NumWorkGroups.x * 256u) + gl_GlobalInvocationID.x;
+    dst[gid] = src[gid] * 1.0001 + 0.5;
+}

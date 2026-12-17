@@ -1,0 +1,19 @@
+#version 450
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+layout(std430, set = 0, binding = 0) writeonly buffer DstBuf { vec4 dst[]; };
+layout(push_constant) uniform PC { uint iters; } pc;
+void main() {
+    uint gid = gl_GlobalInvocationID.x;
+    f16vec4 a = f16vec4(float16_t(gid & 15u) * 0.01hf + 0.1hf, 0.2hf, 0.3hf, 0.4hf);
+    f16vec4 b = f16vec4(0.999hf, 1.001hf, 0.998hf, 1.002hf);
+    f16vec4 c = f16vec4(0.001hf, -0.001hf, 0.002hf, -0.002hf);
+    f16vec4 d = f16vec4(0.5hf, 0.6hf, 0.7hf, 0.8hf);
+    for (uint i = 0u; i < pc.iters; ++i) {
+        a = fma(a, b, c);
+        d = fma(d, b, a);
+        a = fma(a, b, d);
+        d = fma(d, b, c);
+    }
+    dst[gid] = vec4(a + d);
+}

@@ -69,12 +69,19 @@ void violin_pogo_publish_pointer(uint8_t buttons, int16_t dx, int16_t dy, int8_t
 volatile uint32_t violin_motion_hid_stage = 0u;
 volatile uint32_t violin_motion_hid_reports = 0u;
 volatile uint32_t violin_motion_hid_timesync_attached = 0u;
+static volatile uint32_t gMotionMatchedMask = 0u; /* bits 0..2: accel/gyro/orient -> stage=5 only when 0x7 */
 OSObject *violin_hid_24a446_vendor_defined_event(uint64_t timeStamp, uint32_t usagePage, uint32_t usage,
                                                  uint32_t version, uint8_t *data, uint32_t length,
                                                  uint32_t options);
 void violin_hid_publish_motion(int32_t ax_mg, int32_t ay_mg, int32_t az_mg,
                                int32_t gx_ddps, int32_t gy_ddps, int32_t gz_ddps,
                                int32_t tilt_x_ddeg, int32_t tilt_y_ddeg, int32_t tilt_z_ddeg);
+void violin_hid_publish_motion_cm(int32_t ax_mg, int32_t ay_mg, int32_t az_mg,
+                                  int32_t gx_ddps, int32_t gy_ddps, int32_t gz_ddps,
+                                  int32_t tilt_x_ddeg, int32_t tilt_y_ddeg, int32_t tilt_z_ddeg,
+                                  uint32_t cm_orient);
+void violin_hid_set_motion_active(bool active);
+uint32_t violin_hid_get_motion_active(void);
 void violin_pogo_set_docked(bool docked);
 } // extern "C"
 
@@ -336,11 +343,13 @@ struct Snapshot {
     int32_t tilt_x_ddeg;
     int32_t tilt_y_ddeg;
     int32_t tilt_z_ddeg;
+    uint8_t cm_orient;
 };
 
 static volatile uint32_t gSeq = 0u;
+static volatile uint32_t gHasSample = 0u;
 static volatile uint32_t gActive = 0u;
-static Snapshot gLatest = { 0, -1000, 0, 0, 0, 0, 0, -900, 0 };
+static Snapshot gLatest = { 0, -1000, 0, 0, 0, 0, 0, -900, 0, static_cast<uint8_t>(XRING_CM_ORIENT_PORTRAIT) };
 
 static void publish(const Snapshot &s)
 {
@@ -349,8 +358,13 @@ static void publish(const Snapshot &s)
     __asm__ volatile("dmb ish" ::: "memory");
     gLatest = s;
     __asm__ volatile("dmb ish" ::: "memory");
+    __atomic_store_n(&gHasSample, 1u, __ATOMIC_RELEASE);
     __atomic_store_n(&gSeq, seq + 2u, __ATOMIC_RELEASE);
-    __atomic_store_n(&gActive, 1u, __ATOMIC_RELEASE);
+}
+
+static uint32_t setActive(bool active)
+{
+    return __atomic_exchange_n(&gActive, active ? 1u : 0u, __ATOMIC_ACQ_REL);
 }
 
 static bool readLatest(Snapshot &out, uint32_t &seqOut)
@@ -688,36 +702,9 @@ private:
                 prePage, preUsage, postPage, postUsage);
     }
 
-    static void applyPogoUsagePairs(IORegistryEntry *entry, bool includeKeyboard)
+    static xring_hid_role_t toCoreRole(Role r)
     {
-        if (!entry) return;
-        entry->setProperty("PrimaryUsagePage", 0x0CULL, 32u);
-        entry->setProperty("PrimaryUsage", 0x01ULL, 32u);
-        entry->setProperty("Built-In", true);
-
-        OSArray *pairs = OSArray::withCapacity(includeKeyboard ? 3u : 2u);
-        if (pairs) {
-            bool ok = appendUsagePair(pairs, 0x0Cu, 0x01u) &&
-                      appendUsagePair(pairs, 0x01u, 0x02u);
-            if (ok && includeKeyboard) {
-                ok = appendUsagePair(pairs, 0x01u, 0x06u);
-            }
-            if (ok) {
-                entry->setProperty("DeviceUsagePairs", pairs);
-            }
-        }
-        OSSafeReleaseNULL(pairs);
-    }
-
-    void updatePogoDockedProperties(bool docked, const char *reason)
-    {
-        pogoDocked = docked;
-        applyPogoUsagePairs(this, docked);
-        if (cachedEventDriver) {
-            applyPogoUsagePairs(cachedEventDriver, docked);
-        }
-        kprintf("[VIOLIN_POGO_HID] docked=%u kbd_pair=%u (%s)\n",
-                docked ? 1u : 0u, docked ? 1u : 0u, reason ? reason : "update");
+        return static_cast<xring_hid_role_t>(static_cast<uint8_t>(r));
     }
 
     static bool isMotionRole(Role r)
@@ -725,46 +712,48 @@ private:
         return (r == kRoleMotionAccel) || (r == kRoleMotionGyro) || (r == kRoleMotionOrient);
     }
 
-    static void motionUsageForRole(Role r, uint32_t &pageOut, uint32_t &usageOut)
+    static void applyUsagePlan(IORegistryEntry *entry, const xring_hid_role_usage_plan_t &plan, bool isDriver)
     {
-        if (r == kRoleMotionAccel) {
-            pageOut  = XRING_HID_PAGE_APPLE_VENDOR;
-            usageOut = XRING_HID_USAGE_APPLE_ACCEL;
-        } else if (r == kRoleMotionGyro) {
-            pageOut  = XRING_HID_PAGE_APPLE_VENDOR;
-            usageOut = XRING_HID_USAGE_APPLE_GYRO;
-        } else {
-            pageOut  = XRING_HID_PAGE_SENSOR;
-            usageOut = XRING_HID_USAGE_SNSR_DEV_ORIENT;
+        if (!entry) return;
+        entry->setProperty("PrimaryUsagePage", static_cast<uint64_t>(plan.primary_page), 32u);
+        entry->setProperty("PrimaryUsage", static_cast<uint64_t>(plan.primary_usage), 32u);
+        entry->setProperty("Built-In", true);
+
+        OSArray *pairs = OSArray::withCapacity(plan.pair_count > 0u ? plan.pair_count : 1u);
+        if (pairs) {
+            bool ok = true;
+            for (uint32_t i = 0u; i < plan.pair_count && i < 4u && ok; ++i) {
+                ok = appendUsagePair(pairs, plan.pairs[i].usage_page, plan.pairs[i].usage);
+            }
+            if (ok && plan.pair_count > 0u) {
+                entry->setProperty("DeviceUsagePairs", pairs);
+            }
+        }
+        OSSafeReleaseNULL(pairs);
+
+        if (isDriver && plan.strip_keyboard_props) {
+            entry->removeProperty("Keyboard");
+            entry->removeProperty("HIDKeyboardKeysDefined");
         }
     }
 
-    /* Stamp {0xFF00,3} / {0xFF00,9} / {0x20,0x8A} + Built-In=true and strip {0x01,0x06}
-     * so IOHIDEventDriver opens the device without hiding the iPadOS virtual keyboard. */
-    static void enforceMotionProperties(IORegistryEntry *entry, Role r)
+    void updatePogoDockedProperties(bool docked, const char *reason)
     {
-        if (!entry || !isMotionRole(r)) return;
-        uint32_t page = 0u, usage = 0u;
-        motionUsageForRole(r, page, usage);
-        entry->setProperty("PrimaryUsagePage", static_cast<uint64_t>(page), 32u);
-        entry->setProperty("PrimaryUsage", static_cast<uint64_t>(usage), 32u);
-        entry->setProperty("Built-In", true);
-        if (OSArray *pairs = OSArray::withCapacity(1u)) {
-            if (OSDictionary *pair = OSDictionary::withCapacity(2u)) {
-                if (OSNumber *nPage = OSNumber::withNumber(static_cast<uint64_t>(page), 32u)) {
-                    pair->setObject("DeviceUsagePage", nPage);
-                    nPage->release();
+        pogoDocked = docked;
+        xring_hid_role_usage_plan_t plan = {};
+        if (xring_hid_compute_usage_plan(XRING_HID_ROLE_POGO, eventDriverFound, docked, &plan) == 0) {
+            applyUsagePlan(this, plan, false);
+            if (cachedEventDriver) {
+                IORegistryEntry *iface = cachedEventDriver->copyParentEntry(gIOServicePlane);
+                if (iface && iface != this) {
+                    applyUsagePlan(iface, plan, false);
                 }
-                if (OSNumber *nUsage = OSNumber::withNumber(static_cast<uint64_t>(usage), 32u)) {
-                    pair->setObject("DeviceUsage", nUsage);
-                    nUsage->release();
-                }
-                pairs->setObject(pair);
-                pair->release();
-                entry->setProperty("DeviceUsagePairs", pairs);
+                OSSafeReleaseNULL(iface);
+                applyUsagePlan(cachedEventDriver, plan, true);
             }
-            pairs->release();
         }
+        kprintf("[VIOLIN_POGO_HID] docked=%u kbd_pair=%u (%s)\n",
+                docked ? 1u : 0u, docked ? 1u : 0u, reason ? reason : "update");
     }
 
     bool ensureEventDriver()
@@ -774,14 +763,21 @@ private:
             if (drv) {
                 eventDriverFound = true;
                 cachedEventDriver = drv;
+                IORegistryEntry *iface = drv->copyParentEntry(gIOServicePlane);
                 if (role == kRoleButtons) {
                     enforceButtonProperties(drv);
                     violin_btn_hid_stage = 5u;
                 } else if (role == kRolePogoKbdPointer) {
                     const uint32_t prePage = readPropU32(drv, "PrimaryUsagePage");
                     const uint32_t preUsage = readPropU32(drv, "PrimaryUsage");
-                    applyPogoUsagePairs(this, pogoDocked);
-                    applyPogoUsagePairs(drv, pogoDocked);
+                    xring_hid_role_usage_plan_t plan = {};
+                    if (xring_hid_compute_usage_plan(XRING_HID_ROLE_POGO, true, pogoDocked, &plan) == 0) {
+                        applyUsagePlan(this, plan, false);
+                        if (iface && iface != this) {
+                            applyUsagePlan(iface, plan, false);
+                        }
+                        applyUsagePlan(drv, plan, true);
+                    }
                     violin_pogo_hid_stage = 5u;
                     kprintf("[VIOLIN_POGO_HID] drv_usage pre=(0x%x/0x%x) post=(0x%x/0x%x) docked=%u\n",
                             prePage, preUsage,
@@ -789,10 +785,22 @@ private:
                             readPropU32(drv, "PrimaryUsage"),
                             pogoDocked ? 1u : 0u);
                 } else if (isMotionRole(role)) {
-                    enforceMotionProperties(this, role);
-                    enforceMotionProperties(drv, role);
+                    xring_hid_role_usage_plan_t plan = {};
+                    if (xring_hid_compute_usage_plan(toCoreRole(role), true, false, &plan) == 0) {
+                        applyUsagePlan(this, plan, false);
+                        if (iface && iface != this) {
+                            applyUsagePlan(iface, plan, false);
+                        }
+                        applyUsagePlan(drv, plan, true);
+                    }
                     violin_edge::install(drv);
-                    violin_motion_hid_stage = 5u;
+                    const uint32_t mBit = 1u << (static_cast<uint32_t>(role) - static_cast<uint32_t>(kRoleMotionAccel));
+                    const uint32_t mMask = __atomic_or_fetch(&gMotionMatchedMask, mBit, __ATOMIC_ACQ_REL);
+                    if ((mMask & 0x7u) == 0x7u) {
+                        __atomic_store_n(&violin_motion_hid_stage, 5u, __ATOMIC_RELEASE);
+                    } else if (__atomic_load_n(&violin_motion_hid_stage, __ATOMIC_ACQUIRE) < 4u) {
+                        __atomic_store_n(&violin_motion_hid_stage, 4u, __ATOMIC_RELEASE);
+                    }
                     kprintf("[VIOLIN_MOTION_HID] matched role=%u %s page=0x%x usage=0x%x\n",
                             static_cast<unsigned>(role),
                             drv->getMetaClass() ? drv->getMetaClass()->getClassName() : "<unknown>",
@@ -803,6 +811,7 @@ private:
                     enforceDigitizerProperties(drv);
                     violin_edge::install(drv);
                 }
+                OSSafeReleaseNULL(iface);
             }
         }
         return eventDriverFound;
@@ -1017,8 +1026,52 @@ private:
     static IOReturn motionAction(OSObject *owner, void *, void *, void *, void *)
     {
         auto *self = OSDynamicCast(ViolinHidInput, owner);
-        if (self) self->motionSend(true);
+        if (self) self->handleMotionNotify();
         return kIOReturnSuccess;
+    }
+
+    static void motionStateNotify(void *ctx)
+    {
+        auto *self = static_cast<ViolinHidInput *>(ctx);
+        if (self && self->inputLoop) {
+            self->inputLoop->runAction(&ViolinHidInput::motionStateAction, self);
+        }
+    }
+
+    static IOReturn motionStateAction(OSObject *owner, void *, void *, void *, void *)
+    {
+        auto *self = OSDynamicCast(ViolinHidInput, owner);
+        if (self) self->handleMotionStateSync();
+        return kIOReturnSuccess;
+    }
+
+    void handleMotionNotify()
+    {
+        if (!isMotionRole(role) || !ensureEventDriver()) return;
+        motionSend(false);
+        if (pollTimer) {
+            if (__atomic_load_n(&violin_motion_state::gActive, __ATOMIC_ACQUIRE) != 0u) {
+                pollTimer->setTimeoutMS(XRING_HID_MOTION_ACTIVE_POLL_MS);
+            } else {
+                pollTimer->cancelTimeout();
+            }
+        }
+    }
+
+    void handleMotionStateSync()
+    {
+        if (!isMotionRole(role)) return;
+        if (!eventDriverFound) return; /* Preserve 200 ms matching poll until IOHIDEventDriver attaches */
+        if (__atomic_load_n(&violin_motion_state::gActive, __ATOMIC_ACQUIRE) != 0u) {
+            motionSend(true);
+            if (pollTimer) {
+                pollTimer->setTimeoutMS(XRING_HID_MOTION_ACTIVE_POLL_MS);
+            }
+        } else {
+            if (pollTimer) {
+                pollTimer->cancelTimeout();
+            }
+        }
     }
 
     void motionSend(bool force)
@@ -1027,27 +1080,36 @@ private:
         violin_motion_state::Snapshot snap = {};
         uint32_t seq = 0u;
         if (!violin_motion_state::readLatest(snap, seq)) return;
-        if (!force && seq == lastMotionSeq && __atomic_load_n(&violin_motion_state::gActive, __ATOMIC_ACQUIRE) == 0u) {
+        const bool hasSample = (__atomic_load_n(&violin_motion_state::gHasSample, __ATOMIC_ACQUIRE) != 0u);
+        const bool active    = (__atomic_load_n(&violin_motion_state::gActive, __ATOMIC_ACQUIRE) != 0u);
+        if (!xring_motion_should_emit_on_notify(true, force, active, hasSample, seq, lastMotionSeq)) {
             return;
         }
         lastMotionSeq = seq;
-        uint8_t report[XRING_HID_MOTION_REPORT_BYTES] = {};
+        uint8_t report[XRING_HID_ORIENT_CM_REPORT_BYTES] = {};
+        size_t reportLen = XRING_HID_MOTION_REPORT_BYTES;
         int encRc = -1;
         if (role == kRoleMotionAccel) {
             encRc = xring_imu_hid_encode_accel_report(report, snap.ax_mg, snap.ay_mg, snap.az_mg);
+            reportLen = XRING_HID_MOTION_REPORT_BYTES;
         } else if (role == kRoleMotionGyro) {
             encRc = xring_imu_hid_encode_gyro_report(report, snap.gx_ddps, snap.gy_ddps, snap.gz_ddps);
+            reportLen = XRING_HID_MOTION_REPORT_BYTES;
         } else if (role == kRoleMotionOrient) {
-            encRc = xring_imu_hid_encode_orient_report(report, snap.tilt_x_ddeg, snap.tilt_y_ddeg, snap.tilt_z_ddeg);
+            encRc = xring_imu_build_orient_report(report, snap.cm_orient,
+                                                  snap.tilt_x_ddeg, snap.tilt_y_ddeg, snap.tilt_z_ddeg);
+            reportLen = XRING_HID_ORIENT_CM_REPORT_BYTES;
         }
         if (encRc != 0) return;
-        IOBufferMemoryDescriptor *buf = IOBufferMemoryDescriptor::withBytes(report, sizeof(report), kIODirectionNone);
+        IOBufferMemoryDescriptor *buf = IOBufferMemoryDescriptor::withBytes(report, reportLen, kIODirectionNone);
         IOReturn rc = buf ? handleReport(buf, 0u, 0u) : kIOReturnNoMemory;
         OSSafeReleaseNULL(buf);
         uint32_t n = __atomic_add_fetch(&violin_motion_hid_reports, 1u, __ATOMIC_RELAXED);
         if (n <= 12u || rc != kIOReturnSuccess) {
-            kprintf("[VIOLIN_MOTION_HID] report #%u role=%u rc=0x%x ts_attached=%u\n",
-                    n, static_cast<unsigned>(role), static_cast<unsigned>(rc),
+            kprintf("[VIOLIN_MOTION_HID] report #%u role=%u len=%u cm=0x%x rc=0x%x ts_attached=%u\n",
+                    n, static_cast<unsigned>(role), static_cast<unsigned>(reportLen),
+                    static_cast<unsigned>(xring_imu_cm_usage_from_orient(snap.cm_orient)),
+                    static_cast<unsigned>(rc),
                     __atomic_load_n(&violin_motion_hid_timesync_attached, __ATOMIC_RELAXED));
         }
     }
@@ -1062,7 +1124,8 @@ private:
                 kprintf("[VIOLIN_HID] flushing deferred matches for IOHIDEventDriver\n");
                 IOService::startDeferredMatches();
             }
-            src->setTimeoutMS(500u);
+            const uint32_t retryMs = (isMotionRole(self->role) || self->role == kRolePogoKbdPointer) ? 200u : 500u;
+            src->setTimeoutMS(retryMs);
             return;
         }
         if (self->role == kRolePogoKbdPointer) {
@@ -1071,11 +1134,16 @@ private:
             return;
         }
         if (isMotionRole(self->role)) {
-            if (__atomic_load_n(&violin_motion_state::gActive, __ATOMIC_ACQUIRE) != 0u) {
-                self->motionSend(true);
-                src->setTimeoutMS(200u);
-            } else {
-                src->setTimeoutMS(1000u);
+            const bool active    = (__atomic_load_n(&violin_motion_state::gActive, __ATOMIC_ACQUIRE) != 0u);
+            const bool hasSample = (__atomic_load_n(&violin_motion_state::gHasSample, __ATOMIC_ACQUIRE) != 0u);
+            const uint32_t curSeq = __atomic_load_n(&violin_motion_state::gSeq, __ATOMIC_ACQUIRE);
+            const xring_motion_tick_decision_t dec = xring_motion_eval_tick(
+                true, active, hasSample, curSeq, self->lastMotionSeq);
+            if (dec.send_report) {
+                self->motionSend(active);
+            }
+            if (dec.next_timeout_ms > 0u) {
+                src->setTimeoutMS(dec.next_timeout_ms);
             }
             return;
         }
@@ -1120,6 +1188,7 @@ public:
     void notifyButtons() { buttonsNotify(this); }
     void notifyPogo() { pogoNotify(this); }
     void notifyMotion() { motionNotify(this); }
+    void notifyMotionStateChange() { motionStateNotify(this); }
     IOWorkLoop *getWorkLoop() const override { return inputLoop; }
 
     OSString *newTransportString() const override
@@ -1197,13 +1266,13 @@ public:
         }
 
         if (!IOHIDDevice::start(provider)) return false;
-        if (role == kRolePogoKbdPointer) {
-            /* Exclude 0x01/0x06 while undocked so virtual keyboard stays visible at boot */
-            applyPogoUsagePairs(this, pogoDocked);
-        } else if (isMotionRole(role)) {
-            /* Strip 0x01/0x06 immediately so virtual keyboard is never hidden */
-            enforceMotionProperties(this, role);
-        }
+        /*
+         * CRITICAL (sensors@1.2): Do NOT strip {0x01, 0x06} from `this` inside start()!
+         * IOHIDInterface::matchPropertyTable() delegates directly to provider->matchPropertyTable()
+         * (this). Keeping {0x01, 0x06} intact here lets IOHIDEventDriver match Pogo and all 3 Motion
+         * roles identically to Touch & PMIC Buttons; ensureEventDriver() then strips {0x01, 0x06}
+         * from this, IOHIDInterface, and IOHIDEventDriver immediately after attachment.
+         */
         const char *tag = isMotionRole(role)            ? "VIOLIN_MOTION_HID"
                         : (role == kRolePogoKbdPointer) ? "VIOLIN_POGO_HID"
                         : (role == kRoleButtons)        ? "VIOLIN_BTN_HID"
@@ -1219,7 +1288,8 @@ public:
         if (role == kRoleTouchScreen) {
             violin_touch_set_sink(&ViolinHidInput::touchNotify, this);
         }
-        pollTimer->setTimeoutMS(500u);
+        const uint32_t initPollMs = (isMotionRole(role) || role == kRolePogoKbdPointer) ? 200u : 500u;
+        pollTimer->setTimeoutMS(initPollMs);
         return true;
     }
 
@@ -1446,14 +1516,43 @@ void violin_hid_input_init(IOService *nub)
     }
 }
 
-void violin_hid_publish_motion(int32_t ax_mg, int32_t ay_mg, int32_t az_mg,
-                               int32_t gx_ddps, int32_t gy_ddps, int32_t gz_ddps,
-                               int32_t tilt_x_ddeg, int32_t tilt_y_ddeg, int32_t tilt_z_ddeg)
+void violin_hid_set_motion_active(bool active)
 {
+    uint32_t next = active ? 1u : 0u;
+    uint32_t prev = violin_motion_state::setActive(active);
+    if (prev == next) {
+        return;
+    }
+    ViolinHidInput *devs[3] = {
+        __atomic_load_n(&gViolinMotionAccelDev, __ATOMIC_ACQUIRE),
+        __atomic_load_n(&gViolinMotionGyroDev, __ATOMIC_ACQUIRE),
+        __atomic_load_n(&gViolinMotionOrientDev, __ATOMIC_ACQUIRE),
+    };
+    for (unsigned i = 0u; i < 3u; ++i) {
+        if (devs[i] != nullptr) {
+            devs[i]->notifyMotionStateChange();
+        }
+    }
+}
+
+uint32_t violin_hid_get_motion_active(void)
+{
+    return __atomic_load_n(&violin_motion_state::gActive, __ATOMIC_ACQUIRE);
+}
+
+void violin_hid_publish_motion_cm(int32_t ax_mg, int32_t ay_mg, int32_t az_mg,
+                                  int32_t gx_ddps, int32_t gy_ddps, int32_t gz_ddps,
+                                  int32_t tilt_x_ddeg, int32_t tilt_y_ddeg, int32_t tilt_z_ddeg,
+                                  uint32_t cm_orient)
+{
+    uint32_t safeCm = (cm_orient < XRING_CM_ORIENT_COUNT)
+                          ? cm_orient
+                          : xring_imu_cm_orient_from_accel_mg(ax_mg, ay_mg, az_mg);
     violin_motion_state::Snapshot s = {
         ax_mg, ay_mg, az_mg,
         gx_ddps, gy_ddps, gz_ddps,
-        tilt_x_ddeg, tilt_y_ddeg, tilt_z_ddeg
+        tilt_x_ddeg, tilt_y_ddeg, tilt_z_ddeg,
+        static_cast<uint8_t>(safeCm)
     };
     violin_motion_state::publish(s);
     ViolinHidInput *devs[3] = {
@@ -1466,5 +1565,15 @@ void violin_hid_publish_motion(int32_t ax_mg, int32_t ay_mg, int32_t az_mg,
             devs[i]->notifyMotion();
         }
     }
+}
+
+void violin_hid_publish_motion(int32_t ax_mg, int32_t ay_mg, int32_t az_mg,
+                               int32_t gx_ddps, int32_t gy_ddps, int32_t gz_ddps,
+                               int32_t tilt_x_ddeg, int32_t tilt_y_ddeg, int32_t tilt_z_ddeg)
+{
+    violin_hid_publish_motion_cm(ax_mg, ay_mg, az_mg,
+                                 gx_ddps, gy_ddps, gz_ddps,
+                                 tilt_x_ddeg, tilt_y_ddeg, tilt_z_ddeg,
+                                 xring_imu_cm_orient_from_accel_mg(ax_mg, ay_mg, az_mg));
 }
 } // extern "C"

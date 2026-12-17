@@ -1,0 +1,22 @@
+#version 450
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+layout(set = 0, binding = 0) uniform sampler2D uSrc;
+layout(set = 0, binding = 1, rgba8) writeonly uniform image2D uDst;
+layout(push_constant) uniform PC {
+    vec2 stepUV;
+    uint dstW;
+    uint dstH;
+} pc;
+void main() {
+    uvec2 gid = gl_GlobalInvocationID.xy;
+    if (gid.x >= pc.dstW || gid.y >= pc.dstH) return;
+    vec2 uv = (vec2(gid) + vec2(0.5)) / vec2(float(pc.dstW), float(pc.dstH));
+    const float w[5] = float[5](0.227027, 0.1945946, 0.1216216, 0.054054, 0.016216);
+    vec4 acc = texture(uSrc, uv) * w[0];
+    for (int i = 1; i < 5; ++i) {
+        vec2 off = pc.stepUV * float(i);
+        acc += texture(uSrc, uv + off) * w[i];
+        acc += texture(uSrc, uv - off) * w[i];
+    }
+    imageStore(uDst, ivec2(gid), acc);
+}

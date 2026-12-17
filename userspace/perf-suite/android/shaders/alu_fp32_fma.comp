@@ -1,0 +1,18 @@
+#version 450
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+layout(std430, set = 0, binding = 0) writeonly buffer DstBuf { vec4 dst[]; };
+layout(push_constant) uniform PC { uint iters; } pc;
+void main() {
+    uint gid = gl_GlobalInvocationID.x;
+    vec4 a = vec4(float(gid & 255u) * 0.001 + 0.1, 0.2, 0.3, 0.4);
+    vec4 b = vec4(1.00001, 0.99999, 1.00002, 0.99998);
+    vec4 c = vec4(0.0001, -0.0001, 0.0002, -0.0002);
+    vec4 d = vec4(0.5, 0.6, 0.7, 0.8);
+    for (uint i = 0u; i < pc.iters; ++i) {
+        a = fma(a, b, c);
+        d = fma(d, b, a);
+        a = fma(a, b, d);
+        d = fma(d, b, c);
+    }
+    dst[gid] = a + d;
+}

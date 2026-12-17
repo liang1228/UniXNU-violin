@@ -8,7 +8,7 @@ UniXNU Format 2 device repository for **Xiaomi Pad 7S Pro** (`violin` / `O81A` /
 - **Native Mali Metal V2 (`NativeMaliMetal`)**: Standalone `arm64e` Metal V2 stack for Immortalis-G925 MC16 (`PAN_ARCH=13`, `.nmvalhall` v7/ABI 11, folded `v3.2` IOSurface LRU + dual-row NEON YCbCr optimizations, zero runtime Vulkan/libLLVM dependency).
 - **10-Core SMP + 11.75 GiB Bank 1 + Dual-Boot D1**: Full 10-core bring-up (`2x A520 + 6x A725 + 2x X925`), 8 GiB XNU owned memory window, strictly read-only UFS 4.1 `SHNGROOT v2` + range-fenced persistent `SHNGDATA` alongside untouched Android slot `a`.
 - **Full Peripheral Stack**: 120 Hz DPU double-buffer display + dual `KTZ8866A` backlight fix, FF-A `xsp1` + SPI9 `NVT-36536` multi-touch with bottom-edge unlock, `XringAudio` v1.6 + `ViolinAudioPlugIn.driver` + 24 MHz virtual timebase, MT6639 Wi-Fi (PCIe) & BT (UART), SensorHub IMU/ALS, USB Dual-CDC (`violin-hotd`), USB Host, VC9000E/D VCodec + Media SMMUv3, FastCharge v2.2 & LowBat guard, and optional pubkey-only Dropbear SSH.
-- **Clean Open-Source Scope**: Zero OEM/Apple binaries, zero FairPlay/DRM bypass tooling, and zero personal host paths or serial numbers.
+- **Clean Open-Source Scope**: Zero OEM/Apple binaries, zero DRM/proprietary bypass tooling, and zero personal host paths or serial numbers.
 
 ## Companion Repositories
 
@@ -25,7 +25,7 @@ git clone --recurse-submodules https://github.com/liang1228/UniXNU-violin.git
 | Repository | Role |
 | --- | --- |
 | [`liang1228/UniXNU-violin`](https://github.com/liang1228/UniXNU-violin) | Format 2 board config, DTS, Audio HAL, userspace tools, `porting.toml` & docs |
-| [`liang1228/UniXNU-xring-o1-common`](https://github.com/liang1228/UniXNU-xring-o1-common) | Shared XRING O1 SoC drivers & XNU patches (`01`..`04`) |
+| [`liang1228/UniXNU-xring-o1-common`](https://github.com/liang1228/UniXNU-xring-o1-common) | Shared XRING O1 SoC drivers (`VCodec v2.6`, `BT v2.7a`, `Sensors v2.4`, `Perf v2.7`) & XNU patches (`01`..`10`) |
 | [`liang1228/NativeMaliMetal`](https://github.com/liang1228/NativeMaliMetal) | Standalone native `arm64e` Mali CSF v13 Metal V2 compiler & runtime |
 | [`liang1228/uefi-violin`](https://github.com/liang1228/uefi-violin) | EDK II `ViolinPkg` 11.75 GiB UEFI firmware, VNPDISK2 CRC-32 & offline charger |
 | [`liang1228/UniXNU-usb-mirror`](https://github.com/liang1228/UniXNU-usb-mirror) | USB-C screen mirror & reverse control submodule (`modules/usb-mirror`) |
@@ -45,7 +45,7 @@ python3 scripts/porting-record.py check --device ../UniXNU-violin
 ## Documentation & Records
 
 - Porting record: [porting.toml](porting.toml)
-- Verification matrix: [reports/WAVE2-VERIFICATION-SUMMARY.md](reports/WAVE2-VERIFICATION-SUMMARY.md)
+- Verification matrices: [reports/WAVE3-VERIFICATION-SUMMARY.md](reports/WAVE3-VERIFICATION-SUMMARY.md) · [reports/WAVE2-VERIFICATION-SUMMARY.md](reports/WAVE2-VERIFICATION-SUMMARY.md)
 - Architecture & confirmed boundaries: [docs/README.md](docs/README.md) | [English](docs/en/README.md)
 - Official UniXNU guides: [Porting](https://unixnu.com/zh/porting/) · [Migration](https://unixnu.com/zh/porting/migration) · [Device Repository](https://unixnu.com/zh/porting/device-repository)
 
