@@ -4,7 +4,7 @@ schema_version = 1
 name = "violin"
 soc = "XRING O1"
 os_profile = "ipados-27.0.1-24A446"
-summary = "Xiaomi Pad 7S Pro (O81A, XRING O1) Format 2 device port targeting ipados-27.0.1-24A446 (primary) and macos-27.3-26C5035r (os_overrides). Verified on hardware through Stage-0..9D and Wave 2 open-source baseline: 11.75 GiB Bank 1 UEFI / 8 GiB XNU owned window, 10-core SMP (2x A520 + 6x A725 + 2x X925), 38.4 -> 24.0 MHz virtual Mach timebase, Dual-Boot D1 (RO SHNGROOT v2 + range-fenced RW SHNGDATA alongside untouched Android slot a), 3200x2136 @ 120 Hz DPU double-buffer display + dual KTZ8866A backlight fix, FF-A xsp1 + SPI9 NVT-36536 multi-touch unlock + IMU/SPMI/Hall input, standalone NativeMaliMetal v3.2 (Immortalis-G925 MC16 CSF v13, 0 runtime Vulkan dependency), XringAudio v1.6 + 2-bundle ViolinAudioPlugIn HAL, MT6639 PCIe Wi-Fi & UART BT, USB Dual-CDC/hotd + USB Host, VC9000E/D VCodec + Media SMMUv3, FastCharge v2.2 & LowBat guard, and optional pubkey-only Dropbear SSH."
+summary = "Xiaomi Pad 7S Pro (O81A, XRING O1) Format 2 device port targeting ipados-27.0.1-24A446 (primary) and macos-27.3-26C5035r (os_overrides). Verified on hardware through Wave 3.0i: 11.75 GiB Bank 1 UEFI / 8 GiB XNU owned window, 10-core SMP (2x A520 + 6x A725 + 2x X925) with sched_clutch policy=3 X925 1T priority, SH_INNER_MEMORY (0x3) + xnu-bcm2837-perf (SSBS/crypto/CCIDX/idle/UI TG), 38.4 -> 24.0 MHz virtual Mach timebase, Dual-Boot D1 (RO SHNGROOT v2 + range-fenced RW SHNGDATA alongside untouched Android slot a), 3200x2136 @ 120 Hz DPU double-buffer display + dual KTZ8866A backlight fix, FF-A xsp1 + SPI9 NVT-36536 multi-touch unlock + SensorHub v2.4 PL320 IMU/0 Hz screen-off pause, NativeMaliMetal wave3.0h (1 MiB WC small-buffer slab, 15/15 pixel gate max_delta=0, 0 runtime Vulkan dependency), XringAudio v1.6 + 2-bundle ViolinAudioPlugIn HAL, MT6639 PCIe Wi-Fi & BT v2.7a Skywalk/H4BC, USB Dual-CDC/hotd + USB Host, VC9000D/AppleD5500 VCodec v2.6 (13/13 HW + B-pyramid), Cryptex VFS/bindfs shared_region (10/10), PM v9.5 DDR-9600/bench-opp, FastCharge v2.2 & LowBat guard, and optional pubkey-only Dropbear SSH."
 
 [[area]]
 id = "configuration"
@@ -13,7 +13,7 @@ components = []
 paths = ["board.toml", "feeds.toml", "local.toml.example", "configs/**", ".github/**", ".gitignore", ".gitmodules", "LICENSE", "docs/**"]
 inputs = [
   "UniXNU Format 2 four-layer profile stack (arch:arm64 -> soc:xring-o1 -> os:ipados-27.0.1-24A446 -> device:violin).",
-  "Pinned UniXNU-xring-o1-common (9fb8bdd7cfe299d5a22e6126dcf82cacd4525fe0) and standalone NativeMaliMetal (ad0d5848f782250ebacef237d307bdb4a46cbe42) in feeds.toml.",
+  "Pinned UniXNU-xring-o1-common (e0a326f57aad388505d33d65205cf6815718e444) and standalone NativeMaliMetal (a353fdb9656be66bffd669381cb12099e7bcc1c0) in feeds.toml.",
   "Vendor DTS/driver reference MiCode/Xiaomi_Kernel_OpenSource violin-v-oss (99a9aff00a2856f065954672660bd0fe0ad0a064) reconciled with live OS4.0.6.0.XOTCNXM running FDT.",
 ]
 configuration = [
@@ -26,7 +26,7 @@ procedure = [
   "Run ./unixnu defconfig violin_defconfig -D ../UniXNU-violin and ./unixnu status --json -D ../UniXNU-violin.",
 ]
 findings = [
-  "Aligned Format 2 board.toml, feeds.toml, .github/workflows/package.yml (liang1228/uefi-violin), BSD-2-Clause-Patent LICENSE, and bilingual docs/ with zero host-path or serial leaks.",
+  "Aligned Format 2 board.toml, feeds.toml (updated to Wave 3.0i UniXNU-xring-o1-common and NativeMaliMetal SHAs), .github/workflows/package.yml, BSD-2-Clause-Patent LICENSE, and bilingual docs/ with zero host-path or serial leaks.",
   "Mounted liang1228/UniXNU-usb-mirror as Git submodule at modules/usb-mirror for reverse-control and screen streaming diagnostics.",
 ]
 completion = [
@@ -39,7 +39,7 @@ next_action = [
   "Publish tagged Format 2 commits, add the unixnu GitHub topic, and verify automated unixnu.com device catalog indexing.",
 ]
 evidence = [
-  { kind = "host", revision = "d666c5b2b8ebdb32ed6151b508a4db1f9798bf83", reference = "reports/WAVE2-VERIFICATION-SUMMARY.md", command = "python3 scripts/porting-record.py check --device ../UniXNU-violin && ./unixnu status --json -D ../UniXNU-violin", result = "14/14 structured porting areas valid, board.toml/feeds.toml/dts/violin.dts resolved cleanly with zero hygiene leaks." },
+  { kind = "host", revision = "44e26e74c7c74eec0f75e521e01d0c9db8f1ea31", reference = "reports/WAVE3-VERIFICATION-SUMMARY.md", command = "python3 scripts/porting-record.py check --device ../UniXNU-violin --base origin/main && ./unixnu status --json -D ../UniXNU-violin", result = "14/14 structured porting areas valid, feeds.toml aligned to Wave 3.0i SHAs, board.toml/dts/violin.dts resolved cleanly with zero hygiene leaks." },
 ]
 
 [[area]]
@@ -83,7 +83,7 @@ components = ["ArmCpu", "ArmDTPlatform"]
 paths = ["dts/**", "configs/**", "patches/xnu/01-*", "patches/xnu/02-*"]
 inputs = [
   "XRING O1 10-core arm64e topology: cpu0..1 Cortex-A520 (0xd80), cpu2..7 Cortex-A725 (0xd87), cpu8..9 Cortex-X925 (0xd85); GIC-700 at 0xEBC00000/0xEBC80000; CNTFRQ_EL0 = 38.4 MHz; PSCI 1.1 SMC.",
-  "UniXNU-xring-o1-common patches 01..04 (MPIDR mask, MAX_CPUS=10, 38.4 MHz RT quantum fix, division-free 38.4 -> 24.0 MHz timebase scaling).",
+  "UniXNU-xring-o1-common patches 01..10 (MPIDR mask, MAX_CPUS=10, 38.4 MHz RT quantum fix, 24 MHz timebase scaling, pmap_wc_fix + SH_INNER_MEMORY 0x3, xnu-bcm2837-perf 8-object optimizations, and sched_clutch policy=3 X925 1T priority).",
 ]
 configuration = [
   "UniXNU-xring-o1-common/dts/xring-o1.dtsi declares cpu0..9, GIC-700, PSCI SMC, and timebase-frequency = <38400000>.",
@@ -94,7 +94,7 @@ procedure = [
   "Verify 03-xring-o1-thread-policy-rt-fix.patch and 04-xring-o1-timebase-24mhz.patch apply cleanly with 0 fuzz and boot 10-core QEMU + live violin.",
 ]
 findings = [
-  "All 10 cores including both Cortex-X925 cores boot via PSCI 1.1 SMC with GIC-700 SGI 0 IPIs and full QARMA3 5-key PAC + FPAC.",
+  "Wave 3.0g..3.0i added 64-bit FEAT_CCIDX (16 MiB DSU LLC), EL0 PSTATE.SSBS=1, dynamic ID_AA64ISAR0 crypto flags, core-local idle TLB, idle-pop skip, and sched_clutch policy=3 X925 1T priority ([VIOLIN_SCHED_X925] eff=3 PASS, +78%..+183% 1T memory BW and +24% L1 latency vs wave3.0h).",
   "Division-free 5/8 virtual Mach timebase scaling (38.4 -> 24.0 MHz, fallback timebase-hz=0) plus RT minimum-quantum promotion eliminated CoreAudio 1200-tick rejection and playback stutter.",
 ]
 completion = [
@@ -107,7 +107,7 @@ next_action = [
   "Validate 10-core sustained thermal telemetry under macOS 27.3 profile.",
 ]
 evidence = [
-  { kind = "device", revision = "d666c5b2b8ebdb32ed6151b508a4db1f9798bf83", reference = "reports/WAVE2-VERIFICATION-SUMMARY.md", command = "dtc -I dts -O dtb -i ../UniXNU-xring-o1-common/dts -o /tmp/violin.dtb dts/violin.dts && patch --dry-run -p1 -F0", result = "10/10 CPU cores online on live violin with GIC-700 SGI/timer delivery and verified 38.4 -> 24.0 MHz timebase scaling; both new SoC XNU patches dry-run with 0 fuzz." },
+  { kind = "device", revision = "44e26e74c7c74eec0f75e521e01d0c9db8f1ea31", reference = "reports/WAVE3-VERIFICATION-SUMMARY.md", command = "bash ../UniXNU-xring-o1-common/scripts/run-host-tdd.sh && /usr/libexec/violin_cpu_mem_bw --json", result = "10/10 CPU cores online on live violin with 24 MHz timebase, 64-bit CCIDX, SSBS/crypto, and sched_clutch policy=3 X925 1T verified; patches 03..10 dry-run with 0 fuzz." },
 ]
 
 [[area]]
@@ -128,7 +128,7 @@ procedure = [
 ]
 findings = [
   "8 GiB XNU owned window with kern.maxvnodes=32768 eliminated late-run vnode jetsam on live iPadOS 27.0.1 desktop workloads.",
-  "Media SMMUv3 clean-room core (XringMediaSmmuCore.h) passed 10/10 host TDD suites for VC9000E/D DMA isolation.",
+  "Media SMMUv3 clean-room core (XringMediaSmmuCore.h) + Gate 0 Q-channel teardown fix (XringVcodec v2.6) passed 21/21 host TDD suites; SH_INNER_MEMORY (0x3) + pmap_wc_fix verified across all 7 non-coherent DMA masters.",
 ]
 completion = [
   "Contiguous 11.75 GiB UEFI / 8 GiB XNU window operates cleanly with zero carveout collisions.",
@@ -140,7 +140,7 @@ next_action = [
   "Profile Wired memory ceiling under long-duration multi-app desktop sessions.",
 ]
 evidence = [
-  { kind = "device", revision = "d666c5b2b8ebdb32ed6151b508a4db1f9798bf83", reference = "reports/WAVE2-VERIFICATION-SUMMARY.md", command = "dtc -I dts -O dtb -i ../UniXNU-xring-o1-common/dts -o /tmp/violin.dtb dts/violin.dts", result = "11.75 GiB Bank 1 / 8 GiB XNU window and kern.maxvnodes=32768 verified live on violin with 0 TrustZone holes and 0 vnode jetsam." },
+  { kind = "device", revision = "44e26e74c7c74eec0f75e521e01d0c9db8f1ea31", reference = "reports/WAVE3-VERIFICATION-SUMMARY.md", command = "bash ../UniXNU-xring-o1-common/scripts/run-host-tdd.sh", result = "11.75 GiB Bank 1 / 8 GiB XNU window, SH_INNER_MEMORY (0x3) + pmap_wc_fix (108/108 host TDD), and XringVcodec v2.6 (21/21 host TDD + 13/13 live HW streams) verified on violin." },
 ]
 
 [[area]]
@@ -226,7 +226,7 @@ procedure = [
   "Run ../UniXNU-xring-o1-common/scripts/run-host-tdd.sh (test_spi9, test_pmic, test_sensors, test_nanosic) and verify live touch unlock, button presses, and orientation rotation.",
 ]
 findings = [
-  "Verified physical Lock Screen bottom-edge swipe unlock, multi-touch UI interaction, SPMI Ch1 hardware buttons, Hall lid/table telemetry, and SensorHub IMU orientation without locationd.",
+  "Verified physical Lock Screen bottom-edge swipe unlock, multi-touch UI interaction, SPMI Ch1 hardware buttons, Hall lid/table telemetry, and SensorHub v2.4 PL320 IMU orientation (360-degree portrait/landscape + 0.0 Hz screen-off idle pause) without locationd.",
 ]
 completion = [
   "UEFI button navigation and live iPadOS 27.0.1 multi-touch, edge gestures, hardware buttons, and IMU orientation verified on hardware.",
@@ -238,31 +238,31 @@ next_action = [
   "Complete Pogo HLDO3/MLDO5 power sequencing and Novatek active stylus HID tuning.",
 ]
 evidence = [
-  { kind = "device", revision = "d666c5b2b8ebdb32ed6151b508a4db1f9798bf83", reference = "reports/WAVE2-VERIFICATION-SUMMARY.md", command = "bash ../UniXNU-xring-o1-common/scripts/run-host-tdd.sh", result = "test_spi9, test_pmic (4/4), test_sensors (8 groups / 16 selftests), and test_nanosic (5/5) PASS; live NVT-36536 unlock, SPMI buttons, Hall, and IMU verified on violin." },
+  { kind = "device", revision = "44e26e74c7c74eec0f75e521e01d0c9db8f1ea31", reference = "reports/WAVE3-VERIFICATION-SUMMARY.md", command = "bash ../UniXNU-xring-o1-common/scripts/run-host-tdd.sh", result = "test_spi9, test_pmic (4/4), test_sensors v2.4 (19 groups / 16 selftests), and test_nanosic (5/5) PASS; live NVT-36536 unlock, 360-degree IMU rotation, and screen-off 0 Hz pause verified on violin." },
 ]
 
 [[area]]
 id = "gpu"
 status = "device-verified"
 components = []
-paths = ["dts/**", "drivers/PanvkDarwin/**", "drivers/ViolinMaliMetal/**", "patches/adreno-metal/**", "patches/mesa/**", "patches/metal2vulkan/**", "patches/panvk/**", "diagnostics/stage9d/check_sync_query.py", "scripts/stage9b/**", "scripts/stage9d/**"]
+paths = ["dts/**", "drivers/PanvkDarwin/**", "drivers/ViolinMaliMetal/**", "patches/adreno-metal/**", "patches/mesa/**", "patches/metal2vulkan/**", "patches/panvk/**", "diagnostics/stage9d/check_sync_query.py", "scripts/stage9b/**", "scripts/stage9d/**", "userspace/perf-suite/**"]
 inputs = [
   "ARM Immortalis-G925 MC16 (Mali Valhall / CSF PAN_ARCH=13, GPU_ID=0xd8300015) at 0xE9F80000; OEM mali_csffw.bin SHA-256 recorded in proprietary-files.txt.",
-  "UniXNU-xring-o1-common/drivers/XringMaliCsf (KMD v2) and standalone NativeMaliMetal (ad0d5848f782250ebacef237d307bdb4a46cbe42, folded v3.2 NativeMaliMetalV2.bundle).",
+  "UniXNU-xring-o1-common/drivers/XringPerf (XringMaliCsfPerf120V26b KMD) and standalone NativeMaliMetal (a353fdb9656be66bffd669381cb12099e7bcc1c0, folded wave2.9q..wave3.0h NativeMaliMetalV2.bundle).",
 ]
 configuration = [
-  "feeds.toml pins standalone NativeMaliMetal (ad0d5848f782250ebacef237d307bdb4a46cbe42); binary pipeline cache enforces .nmvalhall format_version=7 / abi_version=11.",
+  "feeds.toml pins standalone NativeMaliMetal (a353fdb9656be66bffd669381cb12099e7bcc1c0); binary pipeline cache enforces .nmvalhall format_version=7 / abi_version=11.",
   "XringMaliCsf enforces LPAE SH=3 Inner Shareable (PRJ-068) and IOConnectMapMemory64 0x401u WriteCombine (PRJ-069).",
 ]
 procedure = [
-  "Run ../NativeMaliMetal/tools/run_host_tdd.py (7/7 Mesa Asserts-ON + ASan/UBSan + libpandecode-arch-v13 suites) and ../UniXNU-xring-o1-common/scripts/run-host-tdd.sh (test_mali_csf 7/7).",
+  "Run ../NativeMaliMetal/tools/run_host_tdd.py (11/11 Mesa Asserts-ON + ASan/UBSan + libpandecode-arch-v13 suites) and ../UniXNU-xring-o1-common/scripts/run-host-tdd.sh (test_mali_csf + test_wave30e_v26b + test_wave30h_v27).",
 ]
 findings = [
-  "Hardware Metal acceleration verified live across Stage-9C (24/24 PASS), Stage-9D (26/26 PASS, 7,820 hardware submits, 0 MMU faults), and Wave 2.5 NativeMaliMetal v3.2 (128-entry / 192 MiB OOM-aware IOSurface LRU, 6x96 MiB large-BO pool, bit-exact dual-row 4:2:0 NEON YCbCr).",
-  "Standalone NativeMaliMetal verified 7/7 host suites with Mesa asserts ON, libpandecode-arch-v13 clean decoding, and 0 runtime Vulkan/PanVK/metal2vulkan/libLLVM shared-library dependencies.",
+  "Hardware Metal acceleration verified live across Wave 3.0e..3.0i: Mali KMD v2.6b MMU fault isolation/recovery (0 GPU wedges), wave3.0g flicker cure (0 black-frame flashes), and wave3.0h 1 MiB WC small-buffer slab suballocator.",
+  "Standalone NativeMaliMetal verified 11/11 host suites with Mesa asserts ON, libpandecode-arch-v13 clean decoding, and 15/15 live violin_pixel_regression (max_delta=0, FP32 2384.57 GFLOPS, FP16 4528.80 GFLOPS, SGEMM 172.69 GFLOPS).",
 ]
 completion = [
-  "Native Mali CSF v13 Metal V2 stack compiles shaders, passes Mesa asserts-ON + pandecode TDD, and renders live iPadOS 27.0.1 desktop with 0 GPU MMU faults.",
+  "Native Mali CSF v13 Metal V2 stack compiles shaders, passes 11/11 Mesa asserts-ON + pandecode TDD, passes 15/15 deterministic pixel regression, and renders live iPadOS 27.0.1 desktop with 0 GPU MMU faults.",
 ]
 limits = [
   "macOS 27.3 Metal bundle contract expansion and heavy 3D game shader edge cases remain ongoing in NativeMaliMetal.",
@@ -271,14 +271,14 @@ next_action = [
   "Extend NativeMaliMetal private SPI coverage against macOS 27.3 contract and profile 120 Hz desktop tail latency.",
 ]
 evidence = [
-  { kind = "device", revision = "d666c5b2b8ebdb32ed6151b508a4db1f9798bf83", reference = "reports/WAVE2-VERIFICATION-SUMMARY.md", command = "python3 -B ../NativeMaliMetal/tools/run_host_tdd.py", result = "7/7 NativeMaliMetal host suites PASS (public + 24A446 corpus modes, assert_fail=True, forb_ldd=0) and XringMaliCsf 7/7 PASS; live hardware verified Stage-9C 24/24, Stage-9D 26/26 (7,820 submits, 0 MMU faults) and Wave 2.5 v3.2." },
+  { kind = "device", revision = "44e26e74c7c74eec0f75e521e01d0c9db8f1ea31", reference = "reports/WAVE3-VERIFICATION-SUMMARY.md", command = "python3 -B ../NativeMaliMetal/tools/run_host_tdd.py && /usr/libexec/violin_pixel_regression --compare-golden", result = "11/11 NativeMaliMetal host suites PASS (assert_fail=True, forb_ldd=0); live wave3.0i achieved 15/15 pixel regression (max_delta=0), FP32 2384.57 GFLOPS, FP16 4528.80 GFLOPS, and 0 MMU faults." },
 ]
 
 [[area]]
 id = "network"
 status = "device-verified"
 components = []
-paths = ["proprietary-files.txt", "dts/**", "scripts/build-xring-dwc3.py", "userspace/ssh-dropbear/**"]
+paths = ["proprietary-files.txt", "dts/**", "scripts/build-xring-dwc3.py", "userspace/ssh-dropbear/**", "userspace/violin-bluetool/**"]
 inputs = [
   "MediaTek MT6639 Wi-Fi 7 over PCIe (pcie@ce400000) and UART Bluetooth (connv3); OEM firmware hashes registered in proprietary-files.txt.",
   "DWC_usb31 v2.00a (0xE1AC0000) USB2-HS Device + Host (XringDwc3 / XringUsbHost) and optional pubkey-only Dropbear SSH (userspace/ssh-dropbear).",
@@ -292,7 +292,7 @@ procedure = [
 ]
 findings = [
   "MT6639 PCIe Wi-Fi STA association (Open/WPA2-PSK/WPA3-SAE) and Dropbear pubkey SSH over Wi-Fi verified live on iPadOS 27.0.1.",
-  "MT6639 UART Bluetooth + connv3 arbiter (14/14 selftests) and DWC3 USB Host core (15/15 selftests + AArch64 freestanding) verified in host TDD.",
+  "MT6639 UART Bluetooth v2.7a (Skywalk H4BC + violin-bluetool + NUL-terminated OSData fix + Wi-Fi 7 coexistence barrier + hvg_sysctl wait) achieved live READY(15) and 10/10 Wi-Fi 7 SSH coexistence with 49/49 host TDD.",
 ]
 completion = [
   "MT6639 Wi-Fi connectivity, USB CDC diagnostics, and pubkey-only Dropbear SSH operational on hardware.",
@@ -304,7 +304,7 @@ next_action = [
   "Validate sustained Wi-Fi + BT coexistence and USB Host peripheral enumeration.",
 ]
 evidence = [
-  { kind = "device", revision = "d666c5b2b8ebdb32ed6151b508a4db1f9798bf83", reference = "reports/WAVE2-VERIFICATION-SUMMARY.md", command = "bash ../UniXNU-xring-o1-common/scripts/run-host-tdd.sh", result = "All 8 Wi-Fi/PCIe suites, BT 14/14, DWC3, and USBHost 15/15 PASS; live MT6639 Wi-Fi STA and Dropbear SSH verified on violin." },
+  { kind = "device", revision = "44e26e74c7c74eec0f75e521e01d0c9db8f1ea31", reference = "reports/WAVE3-VERIFICATION-SUMMARY.md", command = "bash ../UniXNU-xring-o1-common/scripts/run-host-tdd.sh", result = "All 8 Wi-Fi/PCIe suites, BT v2.7a 49/49, DWC3, and USBHost 15/15 PASS; live MT6639 Wi-Fi 7 STA, BT READY(15), and Dropbear SSH verified on violin." },
 ]
 
 [[area]]
@@ -401,22 +401,22 @@ evidence = [
 id = "packaging"
 status = "host-verified"
 components = ["XnuPrelink"]
-paths = ["board.toml", "feeds.toml", "configs/**", "patches/**", "scripts/**", "package/**", "userspace/ipawatch/**"]
+paths = ["board.toml", "feeds.toml", "configs/**", "patches/**", "scripts/**", "package/**", "userspace/ipawatch/**", "userspace/violin-cryptex-probe/**", "userspace/vt-d5500-probe/**"]
 inputs = [
-  "Canonical UniXNU templates/package.sh, XnuPrelink 32-kext MH_FILESET prelinker, plugin_schema.py (violin-driver-plugin-v1), and FairPlay-free violin_launchd_patch.py.",
+  "Canonical UniXNU templates/package.sh, XnuPrelink 32-kext MH_FILESET prelinker, plugin_schema.py (violin-driver-plugin-v1), and DRM/proprietary-free violin_launchd_patch.py.",
 ]
 configuration = [
   "scripts/package.sh is byte-identical to UniXNU/templates/package.sh.",
   "board.toml [package] pins unixnu = ../UniXNU, boot_partition_bytes = 100663296, and defconfig maps for ipados-27.0.1-24A446 and macos-27.3-26C5035r.",
-  "Open-source packaging strictly excludes OEM/Apple proprietary binaries and any FairPlay/AppStore patching logic.",
+  "Open-source packaging strictly excludes OEM/Apple proprietary binaries and any DRM/proprietary patching logic.",
 ]
 procedure = [
   "Verify cmp -s scripts/package.sh ../UniXNU/templates/package.sh.",
   "Run python3 -B scripts/plugin_schema.py --selftest, python3 -B scripts/violin_launchd_patch.py, and gcc ASan/UBSan on userspace/ipawatch/test_ipawatch_v2.c.",
 ]
 findings = [
-  "Open-source plugin manifest schema, clean launchd cache patcher (storage_fix + locationd guard + dropbear + hotd), and ipawatch core pass standalone host self-tests.",
-  "Historical Wave 2 unified packs passed 10-core 16 GiB QEMU Quick (66/66) and Full Launchd (178/178) offline gates under 96 MiB ANDROID! v4 image limit.",
+  "Open-source plugin manifest schema, clean launchd cache patcher (locationd + airplayd disable, bluetoothd/BlueTool enable, dropbear, hotd), Cryptex VFS/shared_region probe, vt_d5500_probe, and ipawatch core pass standalone host self-tests.",
+  "Wave 3.0i unified pack passed 10-core 16 GiB QEMU Quick (75/75) and Full Launchd (194/194) offline gates under 96 MiB ANDROID! v4 image limit; Cryptex bindfs shared_region probe passed 10/10 on live hardware with 0 shared_region rejections.",
 ]
 completion = [
   "Canonical scripts/package.sh, Format 2 resolver, plugin schema, and open-source userspace packaging scripts pass host verification cleanly.",
@@ -428,14 +428,14 @@ next_action = [
   "Run end-to-end Format 2 ./unixnu release build against upstream UniXNU main when macOS runner inputs are staged.",
 ]
 evidence = [
-  { kind = "host", revision = "d666c5b2b8ebdb32ed6151b508a4db1f9798bf83", reference = "reports/WAVE2-VERIFICATION-SUMMARY.md", command = "cmp -s scripts/package.sh ../UniXNU/templates/package.sh && python3 -B scripts/plugin_schema.py --selftest && python3 -B scripts/violin_launchd_patch.py", result = "package.sh byte-identical to UniXNU template; plugin_schema, violin_launchd_patch, and test_ipawatch_v2 ASan/UBSan all PASS." },
+  { kind = "host", revision = "44e26e74c7c74eec0f75e521e01d0c9db8f1ea31", reference = "reports/WAVE3-VERIFICATION-SUMMARY.md", command = "cmp -s scripts/package.sh ../UniXNU/templates/package.sh && python3 -B scripts/plugin_schema.py --selftest && python3 -B scripts/violin_launchd_patch.py", result = "package.sh byte-identical to UniXNU template; plugin_schema, violin_launchd_patch, test_ipawatch_v2 (45/45), and test_perf_suite_core (4306/4306) all PASS." },
 ]
 
 [[area]]
 id = "diagnostics"
 status = "device-verified"
 components = []
-paths = ["porting.toml", "README.md", "AGENTS.md", "reports/**", "diagnostics/**", "scripts/stage8d/**", "scripts/stage8e/**", "scripts/stage8f/**", "userspace/violin-hotd/**", "modules/usb-mirror"]
+paths = ["porting.toml", "README.md", "AGENTS.md", "reports/**", "diagnostics/**", "scripts/stage8d/**", "scripts/stage8e/**", "scripts/stage8f/**", "userspace/violin-hotd/**", "userspace/perf-suite/**", "modules/usb-mirror"]
 inputs = [
   "Dual-ring DBGC ramoops (0xA0040000 / 0xA00C0000), XHEE EL2 Hyplog, USB Dual-CDC diag.*/knob.* channel, userspace/violin-hotd, and modules/usb-mirror submodule.",
 ]
@@ -448,7 +448,7 @@ procedure = [
 ]
 findings = [
   "Persistent dual-ring ramoops, XHEE Hyplog snapshots, USB Dual-CDC diag.*/knob.* live inspection, violin-hotd profiling daemon, and modules/usb-mirror reverse control all verified on hardware.",
-  "All repository diagnostics scripts and reports sanitized with zero personal paths, device serial numbers, or credentials.",
+  "Parameterized userspace/perf-suite (4306/4306 host TDD, 75/75 orchestrator selftest) verified 15/15 pixel regression (max_delta=0) and 3-way benchmarks against Android 17 on live wave3.0i.",
 ]
 completion = [
   "Reproducible offline and live diagnostic capture (ramoops, CDC serial, hotd, usb-mirror) verified across boot failures and runtime sessions.",
@@ -460,5 +460,5 @@ next_action = [
   "Maintain automated hygiene auditing across all future diagnostics additions.",
 ]
 evidence = [
-  { kind = "device", revision = "d666c5b2b8ebdb32ed6151b508a4db1f9798bf83", reference = "reports/WAVE2-VERIFICATION-SUMMARY.md", command = "bash ../UniXNU-xring-o1-common/scripts/run-host-tdd.sh", result = "DWC3 CDC, USB file/screen, and Dual-CDC hotd (16/16 + AArch64 freestanding) PASS; live ramoops, Hyplog, CDC diagnostics, and usb-mirror verified on violin." },
+  { kind = "device", revision = "44e26e74c7c74eec0f75e521e01d0c9db8f1ea31", reference = "reports/WAVE3-VERIFICATION-SUMMARY.md", command = "bash ../UniXNU-xring-o1-common/scripts/run-host-tdd.sh && python3 -B userspace/perf-suite/run_violin_benchmark.py --selftest", result = "DWC3 CDC, USB file/screen, Dual-CDC hotd (16/16), perf-suite core (4306/4306), and orchestrator selftest (75/75) PASS; live ramoops, Hyplog, CDC diagnostics, 15/15 pixel gate, and 3-way benchmarks verified on violin." },
 ]
