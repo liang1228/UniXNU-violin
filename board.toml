@@ -50,8 +50,8 @@ volume = "VIOLINESP"
 size_mib = 96
 loader = "firmware"
 title = "UniXNU (violin)"
-# Matches memory@100000000 (11.75 GiB contiguous Bank 1 window in uefi-violin).
-dram_size = "0x2F0000000"
+# Matches memory@100000000 (11.97 GiB Bank 1 window in uefi-violin 13g-p2; +1008 MiB Bank 2 optional via -D BANK2_ENABLE=1).
+dram_size = "0x2FE000000"
 panic_screen = false
 timeout = 3
 kernel_args = [
@@ -98,7 +98,7 @@ kernel-ctrr-to-be-enabled = 0
 [adt.defaults.u32]
 sleep-disabled = 1
 vmm-present = 1
-"kern.maxvnodes" = 32768
+"kern.maxvnodes" = 98304
 
 [package]
 unixnu = "../UniXNU"

@@ -1,29 +1,16 @@
 /* SPDX-License-Identifier: BSD-2-Clause-Patent */
 /*
- * ViolinAudioPlugIn.c (v1.6) — iPadOS 27.0.1 (24A446 arm64e) CoreAudio AudioServerPlugIn HAL
- *                              for Xiaomi Pad 7S Pro (violin / O81A / XRING O1 @ 38.4 MHz).
+ * ViolinAudioPlugInV17.c (v1.7) — iPadOS 27.0.1 (24A446 arm64e) CoreAudio AudioServerPlugIn HAL
+ *                                 for Xiaomi Pad 7S Pro (violin / O81A / XRING O1 @ 38.4 MHz).
  *
- * Security & Clock Invariants (100% preserved from Wave 3 / v1.4 / v1.5):
- *   - RED-7: NEVER calls AudioConvertHostTimeToNanos / AudioConvertNanosToHostTime
- *            (hardcoded *125/3 in 24A446 CoreAudio). Uses mach_timebase_info() +
- *            mach_absolute_time() + pure 128-bit integer XringCoreAudioClockCore.h.
- *   - CoreAudio 24 MHz host-clock constant decoded via ptrauth_strip(dlsym("AudioGetHostClockFrequency"))
- *     + xring_clk_decode_adrp_ldr_d0(), patched via ViolinAudioSetHostClock -> 38.4 MHz (9/9 DSC slots).
- *   - Secondary 24 MHz pools in AudioToolbox & AudioToolboxCore probed via ViolinAudioProbeClockPools.
- *
- * v1.6 Layer-1 Alignment with UniXNU-sheng (24A446, #207):
- *   - Permanently locks kAudioDevicePropertyTransportType to kAudioDeviceTransportTypeThunderbolt
- *     ('thun'), matching sheng.md:1007 / dby-w09.md:516. Removes the v1.5 2 s dispatch timer and
- *     runtime 'bltn' switch that poisoned audiomxd routing in #193/#205.
- *   - Paired with hal-overlay-manifest.json (sheng.md:1015): /System/Library/Audio/Plug-Ins/HAL
- *     overlay exposes ONLY ViolinAudioPlugIn.driver + BTAudioHALPlugin.driver (hiding the 8
- *     competing stock HAL plug-ins including BuiltinAudioPlugin.driver).
- *   - Aligns WriteMix gain slew and silence mixing with UniXNU-sheng#162 (ViolinAudioHalCoreV16.h):
- *     lazy sPrevGain init (-1.0f -> targetGain), exact 480-frame slew continuity across short/long
- *     buffers, exact-silence passthrough (zero TPDF noise added by overlapping silent IO contexts),
- *     and atomic volume_gain_q24 update in WriteMix.
- *   - Preserves 100% of v1.5-diag shared control-page callback telemetry (ViolinAudioHalStatsCore.h:
- *     diag.audio.{hal,halio,props,trace}).
+ * v1.7 Upgrades over v1.6:
+ *   - Decouples microphone input lifecycle from playback StartIO():
+ *       * StartIO() starts output ONLY (zero TDM9/CS47L92 power/IPC impact on pure playback).
+ *       * First DoIOOperation(kAudioServerPlugInIOOperationReadInput) lazily triggers
+ *         ViolinAudioStartInput asynchronously via libdispatch (zero RT audio thread blocking).
+ *       * StopIO() and 2.0-second ReadInput idle timeout cleanly call ViolinAudioStopInput.
+ *   - 100% preserves RED-7 (0 AudioConvertHostTimeToNanos), 9/9 DSC clock patch, 'thun' lock,
+ *     v1.6 WriteMix gain slew, and v1.5-diag shared control-page telemetry.
  */
 #include "AudioServerPlugInCompat.h"
 #include "ViolinAudioAbi.h"
@@ -32,6 +19,7 @@
 #include "XringCoreAudioClockCore.h"
 
 #include <CoreFoundation/CoreFoundation.h>
+#include <dispatch/dispatch.h>
 
 #include <TargetConditionals.h>
 #include <dlfcn.h>
@@ -81,6 +69,8 @@ static ViolinAudioControl      *gControl;
 static int16_t                 *gOut;
 static int16_t                 *gIn;
 static UInt32                   gIoUsers;
+static _Atomic(UInt32)          gInState = 0u; /* 0=off, 1=starting, 2=active */
+static _Atomic(uint64_t)        gLastReadInputHost = 0ULL;
 static _Atomic(Float32)         gVolume   = 1.0f;
 static _Atomic(Float32)         gInVolume = VIOLIN_HAL_MIC_DEFAULT_SCALAR;
 static uint64_t                 gTicksPerFrameQ32 = XRING_O1_TICKS_PER_FRAME_Q32_48K;
@@ -158,11 +148,32 @@ static kern_return_t callSelector(uint32_t selector)
     return gConnect ? IOConnectCallScalarMethod(gConnect, selector, NULL, 0, NULL, NULL) : KERN_FAILURE;
 }
 
-/*
- * Decode CoreAudio's 24 MHz host clock constant (24A446 unslid 0x229a6f3d8) from
- * AudioGetHostClockFrequency's adrp+ldr d0 pair and ask ViolinAudioService to patch
- * it to 38.4 MHz (0x41824f8000000000). Also probes AudioToolbox & AudioToolboxCore pools.
- */
+static void asyncStartInputWorker(void *ctx)
+{
+    (void)ctx;
+    pthread_mutex_lock(&gLock);
+    if (gIoUsers > 0u && atomic_load_explicit(&gInState, memory_order_acquire) == 1u) {
+        if (callSelector(ViolinAudioStartInput) == KERN_SUCCESS) {
+            atomic_store_explicit(&gInState, 2u, memory_order_release);
+        } else {
+            atomic_store_explicit(&gInState, 0u, memory_order_release);
+        }
+    } else if (gIoUsers == 0u) {
+        atomic_store_explicit(&gInState, 0u, memory_order_release);
+    }
+    pthread_mutex_unlock(&gLock);
+}
+
+static void asyncStopInputWorker(void *ctx)
+{
+    (void)ctx;
+    pthread_mutex_lock(&gLock);
+    if (atomic_load_explicit(&gInState, memory_order_acquire) == 0u) {
+        (void)callSelector(ViolinAudioStopInput);
+    }
+    pthread_mutex_unlock(&gLock);
+}
+
 static void setHostClock(void)
 {
     if (!gControl) {
@@ -316,7 +327,7 @@ static OSStatus Initialize(AudioServerPlugInDriverRef d, AudioServerPlugInHostRe
     pthread_mutex_lock(&gLock);
     const int rc = connectService();
     pthread_mutex_unlock(&gLock);
-    os_log_error(OS_LOG_DEFAULT, "ViolinAudio v1.6: loaded (thun locked), service %{public}s",
+    os_log_error(OS_LOG_DEFAULT, "ViolinAudio v1.7: loaded (thun locked + lazy mic), service %{public}s",
                  rc ? "not connected" : "connected");
     if (gControl) {
         ViolinAudioDiag *diag = (ViolinAudioDiag *)((uint8_t *)gControl + VIOLIN_AUDIO_DIAG_OFFSET);
@@ -553,13 +564,12 @@ static OSStatus propertyDataImpl(AudioObjectID o, const AudioObjectPropertyAddre
         case kAudioDevicePropertyModelUID:          REPLY_STR(kModelUID);
         case kAudioObjectPropertyModelName:         REPLY_STR("Speaker");
         case kAudioObjectPropertySerialNumber:      REPLY_STR("O81A-0001");
-        case kAudioObjectPropertyFirmwareVersion:   REPLY_STR("1.6");
+        case kAudioObjectPropertyFirmwareVersion:   REPLY_STR("1.7");
         case kAudioObjectPropertyIdentify:          REPLY(UInt32, 0u);
         case 'accs':                                REPLY(UInt32, 0u);
         case 'auto':                                REPLY(UInt32, 0u);
         case kAudioObjectPropertyElementName:       REPLY_STR("");
         case kAudioDevicePropertyConfigurationApplication: REPLY_STR("com.apple.Preferences");
-        /* Permanently locked to Thunderbolt ('thun') per UniXNU-sheng (sheng.md:1007) */
         case kAudioDevicePropertyTransportType:     REPLY(UInt32, kAudioDeviceTransportTypeThunderbolt);
         case kAudioDevicePropertyRelatedDevices:    REPLY(AudioObjectID, kDevice);
         case kAudioDevicePropertyClockDomain:       REPLY(UInt32, 0u);
@@ -744,7 +754,9 @@ static OSStatus StartIO(AudioServerPlugInDriverRef d, AudioObjectID o, UInt32 cl
             if (callSelector(ViolinAudioStartOutput) != KERN_SUCCESS) {
                 r = kAudioHardwareNotRunningError;
             } else {
-                (void)callSelector(ViolinAudioStartInput);
+                /* v1.7: DO NOT start microphone input unconditionally here; lazy-started on first ReadInput */
+                atomic_store_explicit(&gInState, 0u, memory_order_release);
+                atomic_store_explicit(&gLastReadInputHost, 0ULL, memory_order_release);
                 const uint64_t host = mach_absolute_time();
                 const uint64_t anchor = gControl->out_anchor_host;
                 gZeroOrigin = (host > anchor) ? hostDeltaToFrames(host - anchor) : 0ULL;
@@ -754,7 +766,6 @@ static OSStatus StartIO(AudioServerPlugInDriverRef d, AudioObjectID o, UInt32 cl
     }
     if (r == 0) gIoUsers++;
     if (gStats) {
-        /* Wave 2.6i: non-blocking lightweight thread/RT telemetry (1-shot probe thread removed) */
         if (gStats->start_bt_count == 0u) {
             gStats->start_bt_off[0] = 0u;
             gStats->start_bt_off[1] = 0u;
@@ -799,7 +810,9 @@ static OSStatus StopIO(AudioServerPlugInDriverRef d, AudioObjectID o, UInt32 cli
     pthread_mutex_lock(&gLock);
     if (gIoUsers > 0u && --gIoUsers == 0u) {
         (void)callSelector(ViolinAudioStopOutput);
-        (void)callSelector(ViolinAudioStopInput);
+        if (atomic_exchange_explicit(&gInState, 0u, memory_order_acq_rel) != 0u) {
+            (void)callSelector(ViolinAudioStopInput);
+        }
     }
     vah_record_stop(gStats, client, gIoUsers);
     pthread_mutex_unlock(&gLock);
@@ -870,6 +883,18 @@ static OSStatus DoIOOperation(AudioServerPlugInDriverRef d, AudioObjectID o, Aud
     ViolinAudioDiag *diag = (ViolinAudioDiag *)((uint8_t *)gControl + VIOLIN_AUDIO_DIAG_OFFSET);
 
     if (op == kAudioServerPlugInIOOperationWriteMix && stream == kOutStream) {
+        /* Release hardware mic automatically if ReadInput has been idle for > 2.0 s during playback */
+        if (atomic_load_explicit(&gInState, memory_order_acquire) == 2u) {
+            const uint64_t lastIn = atomic_load_explicit(&gLastReadInputHost, memory_order_relaxed);
+            if (lastIn != 0ULL && host > lastIn && hostDeltaToFrames(host - lastIn) > (2u * VIOLIN_AUDIO_RATE)) {
+                UInt32 expected = 2u;
+                if (atomic_compare_exchange_strong_explicit(&gInState, &expected, 0u,
+                                                            memory_order_acq_rel, memory_order_relaxed)) {
+                    dispatch_async_f(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), NULL, asyncStopInputWorker);
+                }
+            }
+        }
+
         static _Thread_local Float32 sPrevGain = -1.0f;
         const int32_t ahead = (int32_t)((int64_t)info->mOutputTime.mSampleTime - nowFrames);
         const int32_t skew  = (int32_t)((int64_t)info->mCurrentTime.mSampleTime - nowFrames);
@@ -920,6 +945,14 @@ static OSStatus DoIOOperation(AudioServerPlugInDriverRef d, AudioObjectID o, Aud
         if (t_end > gControl->out_written) gControl->out_written = t_end;
         gControl->out_written_host = host;
     } else if (op == kAudioServerPlugInIOOperationReadInput && stream == kInStream) {
+        /* Lazy async mic start on first ReadInput (zero RT thread blocking) */
+        atomic_store_explicit(&gLastReadInputHost, host, memory_order_relaxed);
+        UInt32 expected = 0u;
+        if (atomic_compare_exchange_strong_explicit(&gInState, &expected, 1u,
+                                                    memory_order_acq_rel, memory_order_relaxed)) {
+            dispatch_async_f(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), NULL, asyncStartInputWorker);
+        }
+
         const int32_t behind = (int32_t)(nowFrames - (int64_t)info->mInputTime.mSampleTime);
         if (!diag->behind_max || behind < diag->behind_min) diag->behind_min = behind;
         if (behind > diag->behind_max) diag->behind_max = behind;
